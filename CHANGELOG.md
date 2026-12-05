@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1 (2026-12-05)
+
+- The add-on store now names the author as natjster. Nothing else changed.
+
 ## 1.2.0 (2026-12-05)
 
 - Privacy: FCT's chat lines no longer show file paths that name your system account or the folders Hailstone is in. Hailstone copies every chat line into `logs/hailstone.log`, so an error message used to put your home folder there. Paths now start at `scripts`, and a home folder shows as `~`. A settings file that cannot be saved is named by what it holds, not by its path, which held the character's name for a per-character profile.

@@ -50,7 +50,7 @@ jobs:
             --caps read,commands,events,ui,extend \
             --required-tlos none --suggested-tlos none \
             --autoload --min-client 0.7.4-beta \
-            --author "Hailstone FCT Contributors" \
+            --author "natjster" \
             --description "Floating combat text: your hits rise over the mobs you hit, and hits on you over your character." \
             --notes "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}" \
             --dir addon --out release

@@ -3,7 +3,7 @@
 
 local M = {}
 
-M.VERSION = "1.2.0"
+M.VERSION = "1.2.1"
 M.SCHEMA_VERSION = 1
 
 -- Maximum pre-allocated pool slots. Never exceeded at runtime.
