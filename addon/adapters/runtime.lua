@@ -1,5 +1,7 @@
 -- Thin, capability-safe wrappers around Hailstone and MQ Lua APIs.
 
+local redact = require("core.redact")
+
 local M = {}
 
 local ok_mq, mq_mod = pcall(require, "mq")
@@ -8,8 +10,10 @@ local ok_hs, hs_mod = pcall(require, "hailstone")
 M.mq = ok_mq and mq_mod or nil
 M.hs = ok_hs and hs_mod or nil
 
+-- Everything FCT says goes through here. It reaches the chat window and Hailstone's log, so file
+-- paths lose the folders that say whose computer this is (core/redact.lua).
 function M.log(msg)
-    local line = "[FCT] " .. tostring(msg)
+    local line = "[FCT] " .. redact.paths(msg)
     if M.mq and M.mq.printf then
         pcall(M.mq.printf, "%s", line)
     else
@@ -95,9 +99,9 @@ end
 
 function M.get_viewport_size()
     if ui and ui.GetIO then
-        local ok, io = pcall(ui.GetIO)
-        if ok and type(io) == "table" and io.width and io.height then
-            return io.width, io.height, io.uiScale or 1.0, io.fps or 60
+        local ok, view = pcall(ui.GetIO)
+        if ok and type(view) == "table" and view.width and view.height then
+            return view.width, view.height, view.uiScale or 1.0, view.fps or 60
         end
     end
     return 1920, 1080, 1.0, 60

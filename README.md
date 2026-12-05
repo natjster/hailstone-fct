@@ -43,7 +43,7 @@ To check a download yourself: `python tools/sign_manifest.py verify hailstone-ad
 | `/fct test raid` | Run an 8-second raid burst stress test |
 | `/fct test stop` | Stop the synthetic raid test |
 | `/fct clear` | Clear all active floating text |
-| `/fct debug` | Toggle in-memory parser debug output |
+| `/fct debug` | Toggle a chat line for each combat line FCT understood (names included; off again at the next start) |
 | `/fct stop` | Unload the add-on |
 
 ## Permissions Transparency
@@ -60,7 +60,21 @@ To check a download yourself: `python tools/sign_manifest.py verify hailstone-ad
 
 - **HUD Refresh Rate:** On `0.7.4-beta`, `mq.imgui.init` callbacks step at `ui.refresh_fps`. Setting `ui.refresh_fps = 60` or `0` in Hailstone provides the smoothest world-space tracking.
 - **EQ Chat Filters:** In `mq.event` mode, EverQuest's built-in chat filters for melee hits/misses must remain unhidden for those categories to appear.
-- **Privacy:** FCT contains zero proprietary game assets, zero telemetry, and never writes chat logs or personal data to disk.
+- **Game Assets:** FCT contains no proprietary game assets: it is Lua text files only.
+
+## Privacy
+
+FCT works only on your computer. It shows numbers and saves your display settings. It does nothing else.
+
+**What it reads while it runs.** FCT reads combat and heal lines from chat. Tells, says, shouts, auctions, out-of-character chat, and fights that don't involve you or your pets are dropped as they arrive. FCT also reads your character, your target, your pet, your extended target list and the spawn list, plus where name plates sit on screen, to know where each number goes. When several mobs share a name, it compares the HP of the ones on your extended target list and your target to tell which one was hit. All of this stays in memory only, most of it for a second or so. It is cleared when you change zones and is never saved.
+
+**What it saves.** Only your display settings, in FCT's settings folder (`scripts/config/fct/`): `settings.lua`, and if you turn on per-character profiles, one `profiles/<server>_<character>.lua` for each character. Nothing else is written: no chat, no combat history, no statistics.
+
+**What it sends.** Nothing. FCT has no telemetry and does not check for updates itself (Hailstone's Add-ons screen does that). It asks for only the five permissions above. It does not ask for `net` or `web`, so Hailstone doesn't let it reach the network or the browser. It also doesn't ask for `chat`, `target`, `move`, `actions` or `packets`, and it can't read your clipboard.
+
+**What it prints.** FCT's messages start with `[FCT]` and appear only in your own chat window. Hailstone copies every chat line into its own log, `logs/hailstone.log`, so FCT's lines are there too. They never contain file paths: a path is cut down to start at `scripts`, and a home folder shows as `~`, so your system account name never appears. `/fct debug` prints a line for each combat line FCT understood, with the mob and player names in it. It is off by default and isn't saved, so it is off again the next time FCT starts.
+
+**Installed by hand.** Hailstone holds FCT to these permissions only when it is installed from its link. A copy you put in by hand (the release zip, or the `fct-dev` test copy from `tools/install_dev.py`) runs with every permission, as any hand-installed script does. The code is the same either way. Every release must pass `tools/privacy_audit.sh`, which fails if the add-on uses anything outside those five permissions: game commands, the network, the browser, the clipboard, or files other than its settings. For Hailstone's own guarantee, install from the link.
 
 ## Development & Offline Tests
 

@@ -13,14 +13,14 @@ Guide for AI agents and contributors working on `hailstone-fct`.
 
 - `addon/init.lua` — Entry point, `/fct` slash command binding, `hailstone.menu`/`hailstone.option` integration, zone-change cleanup, and main loop.
 - `addon/core/` — **100% pure Lua** (zero Hailstone or ImGui globals; must remain offline-testable):
-  - `constants.lua`, `config_schema.lua`, `pool.lua`, `animator.lua`, `formatter.lua`, `parser.lua`, `entity_resolver.lua`, `aggregator.lua`, `layout.lua`, `guard.lua`.
+  - `constants.lua`, `config_schema.lua`, `pool.lua`, `animator.lua`, `formatter.lua`, `parser.lua`, `entity_resolver.lua`, `aggregator.lua`, `layout.lua`, `guard.lua`, `redact.lua`.
 - `addon/adapters/` — Thin, `pcall`-guarded Hailstone/MQ runtime glue:
   - `runtime.lua`, `anchors.lua`, `events.lua`, `storage.lua`, `test_harness.lua`.
 - `addon/ui/` — Dear ImGui rendering:
   - `overlay.lua` (`"##fct_overlay"` click-through renderer)
   - `config_window.lua` (tabbed `/fct` settings UI)
 - `tests/` — Zero-dependency Lua unit test runner (`run_tests.lua`) and its suites (listed in `run_tests.lua`).
-- `tools/privacy_audit.sh` — Pre-publish hygiene & privacy gate.
+- `tools/privacy_audit.sh` — Pre-publish hygiene & privacy gate, including the check that the add-on uses only what its caps cover.
 - `tools/sign_manifest.py` — Signs, verifies and publishes release manifests (see section 5).
 - `tools/install_dev.py` — Installs `addon/` as the in-game test script `fct-dev` (see section 4).
 
@@ -37,6 +37,7 @@ Guide for AI agents and contributors working on `hailstone-fct`.
 - **Lua 5.5 Sandbox:** No `io`, `string.dump`, or `__gc`. The client enforces a 3 ms preemptive yield slice. A frame allocates nothing (`test_overlay_frames_allocate_nothing` holds it to that): walk the pool with `pool:capacity()` / `pool:slot_at(i)` rather than a closure, reuse lists, define sort comparators once, and give the anchors the window size once a frame (`ui.GetIO()` builds a new table on every call).
 - **Chat Filter Dependency:** `mq.event` receives full English combat lines regardless of client Hit Mode, but EQ's built-in chat filters can suppress melee lines before `mq.event` sees them.
 - **One Catch-All `mq.event`:** Hailstone's `mq.event` matches like MacroQuest's (case ignored, whole line) and fires **every** registered event whose mask matches. Never register overlapping masks; FCT registers a single `#*#` event and classifies lines in `core/parser.lua`.
+- **Privacy Rules:** README's Privacy section is a promise to players; keep it true. FCT says things only through `runtime.log`, which runs `core/redact.lua` so paths lose their home and install folders (Hailstone copies every chat line into `logs/hailstone.log`). Never print a settings file's path or a profile's file name (it holds the character's name): `adapters/storage.lua` names them by what they hold. Never keep chat text past the line being parsed, and never save names, combat history or anything but settings. The add-on uses only the `mq`/`hailstone` functions in `tools/privacy_audit.sh`'s allowlists (`MQ_OK`, `HS_OK`), `require`s only its own modules (`mq` and `hailstone` only in `adapters/runtime.lua`), reads and writes files only in `adapters/storage.lua`, and never uses `io`, `os` (but `os.clock`), `load`, `package`, `debug`, the clipboard or game commands. A store install is held to its caps by Hailstone; a hand-run copy (`fct-dev`, the zip) has every permission, so the audit is what holds it. Widen an allowlist only together with `caps` and the README.
 - **Project Triune Line Shapes:** Triune prints the character's name where stock EQEmu prints "You" (`Name hit a rat for 50 points of non-melee damage.`), appends the spell (`... damage. (Flame Lick)`, `You deliver a critical blast! (3190) (Flame Lick)`), and tags pets (`Pet (Owner: Name) hit ...`). Test parser changes against these shapes, with names anonymized. Heal crit amounts are what the heal could have done, not what it did (lifetap: about twice the damage, then `Name has healed himself for 2 ...`); they pair with the caster's next heal, never backwards and never alone. A crit after its hit reaches `init.lua`'s `upgrade_event` through the events adapter, which re-shows the hit as a crit. DoT on you: `You have taken N damage from <caster> by <spell>` (no period).
 
 ## 4. Verification Commands
@@ -51,7 +52,7 @@ Run all three checks before committing or releasing:
    ```sh
    find addon -name '*.lua' -exec luac -p {} +
    ```
-3. **Privacy & Hygiene Audit** (must pass with zero matches; never commit local OS paths, usernames, IPs, secrets, or proprietary EQ assets; keep `addon/` strictly `.lua` text files). Works with or without git; outside a git work tree it checks every file in the folder:
+3. **Privacy & Hygiene Audit** (must pass with zero matches; never commit local OS paths, usernames, IPs, secrets, or proprietary EQ assets; keep `addon/` strictly `.lua` text files; the add-on may use only what its caps cover, see Privacy Rules in section 3). Works with or without git; outside a git work tree it checks every file in the folder:
    ```sh
    bash tools/privacy_audit.sh
    ```

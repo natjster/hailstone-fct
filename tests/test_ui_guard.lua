@@ -20,8 +20,11 @@ local function fake_imgui()
     -- f.record: keep each DrawText in f.draws (off for the allocation test); f.text_size(text):
     -- what CalcTextSize returns; f.click[label] / f.slide[label]: a button press / slider move
     -- for the next frame; f.slider_text: "label=display" per slider drawn; f.same_line: offsets.
+    -- f.avail: what GetContentRegionAvail reports (nil: the binding cannot say); f.item_width:
+    -- each SetNextItemWidth.
     local f = { stack = {}, problems = {}, fail = {}, tabs = {}, window = { open = true, visible = true }, begins = 0,
-                record = true, draws = {}, click = {}, slide = {}, slider_text = {}, same_line = {} }
+                record = true, draws = {}, click = {}, slide = {}, slider_text = {}, same_line = {},
+                item_width = {} }
     local function push(kind) f.stack[#f.stack + 1] = kind end
     local function pop(kind)
         local top = f.stack[#f.stack]
@@ -69,8 +72,9 @@ local function fake_imgui()
         SmallButton  = function() return false end,
     }
     I.SameLine = function(x) if x then f.same_line[#f.same_line + 1] = x end end
+    I.SetNextItemWidth = function(w) f.item_width[#f.item_width + 1] = w end
     for _, n in ipairs({ "SetNextWindowSize", "SetNextWindowPos", "Text", "TextDisabled",
-                         "TextWrapped", "Separator", "SetNextItemWidth" }) do
+                         "TextWrapped", "Separator" }) do
         I[n] = function() end
     end
     local U = {
@@ -86,6 +90,8 @@ local function fake_imgui()
             if f.text_size then return f.text_size(text) end
             return nil
         end,
+        GetContentRegionAvail = function() if f.avail then return f.avail, 300 end end,
+        GetCursorPos = function() return 8, 60 end,
     }
     return f, I, U
 end
@@ -369,6 +375,7 @@ function M.test_settings_min_slider_and_layout(T)
 
         win:render(cfg)
         T.assert_eq(f.slider_text[1], "Min=any", "0 shows as \"any\"")
+        -- No window width from the binding (f.avail unset): 1.1.0's fixed columns.
         T.assert_true(f.same_line[1] == 400 and f.same_line[2] == 680, "column offsets follow the font size")
 
         f.slide["Min"] = 20 -- the last step
@@ -381,6 +388,44 @@ function M.test_settings_min_slider_and_layout(T)
         f.slider_text = {}
         win:render(cfg)
         T.assert_eq(f.slider_text[1], "Min=min 10,000,000", "and shows the amount")
+    end)
+end
+
+-- The bug: the colour picker grew and shrank with the window while the Min slider kept its place
+-- and size, so a wide window ran the colour into it and a narrow one cut the slider off.
+function M.test_settings_category_columns_follow_the_window(T)
+    with_fake_imgui(function(f)
+        local win = settings_window(function() end)
+        local cfg = schema.defaults()
+        f.text_size = function(text) return #text * 10, 26 end -- 10 px a letter, a 26 px font
+        local min_label = #"Min" * 10
+
+        -- Draws the window `avail` px wide; returns the first row's columns, checking every row has them.
+        local function columns(avail)
+            f.avail, f.same_line, f.item_width = avail, {}, {}
+            win:render(cfg)
+            T.assert_eq(#f.same_line, 2 * 15, "two columns for each of the 15 categories")
+            local c = { color_x = f.same_line[1], min_x = f.same_line[2],
+                        color_w = f.item_width[1], min_w = f.item_width[2] }
+            for i = 3, #f.same_line, 2 do
+                T.assert_eq(f.same_line[i], c.color_x, "every row's colour in one column, avail " .. avail)
+                T.assert_eq(f.same_line[i + 1], c.min_x, "every row's Min in one column, avail " .. avail)
+                T.assert_eq(f.item_width[i], c.color_w, "every colour the same width, avail " .. avail)
+                T.assert_eq(f.item_width[i + 1], c.min_w, "every slider the same width, avail " .. avail)
+            end
+            return c
+        end
+
+        local narrow, wide = columns(800), columns(1200)
+        T.assert_true(narrow.color_x >= 8 + #"Miss / Dodge / Parry" * 10 + 26, "colours start after the widest name")
+        T.assert_true(narrow.min_x >= narrow.color_x + narrow.color_w, "Min starts after the colour")
+        T.assert_true(narrow.min_x + narrow.min_w + min_label <= 8 + 800, "and the row fits the window")
+        T.assert_true(wide.min_x + wide.min_w + min_label <= 8 + 1200, "at either width")
+
+        T.assert_eq(wide.color_x, narrow.color_x, "the names do not need more room in a wider window")
+        T.assert_true(wide.color_w > narrow.color_w, "a wider window widens the colour")
+        T.assert_true(wide.min_x > narrow.min_x, "moves the Min slider along")
+        T.assert_true(wide.min_w > narrow.min_w, "and widens it too")
     end)
 end
 

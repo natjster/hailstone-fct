@@ -51,8 +51,9 @@ function M.new(runtime, config_schema, pool, anchors, overlay, storage, guard)
     }, ConfigWindow)
 end
 
--- The Test buttons run FCT's own /fct handler directly. mq.cmd would need a permission an add-on
--- installed from its link may not have, and it would round-trip through the game's command line.
+-- The Test buttons run FCT's own /fct handler directly, never through the game's command line:
+-- FCT does not ask for the permission to run game commands, and a script put in by hand would
+-- have it. tools/privacy_audit.sh keeps it that way.
 function ConfigWindow:set_command_handler(fn)
     self._command = fn
 end
@@ -60,8 +61,6 @@ end
 function ConfigWindow:_run(args)
     if self._command then
         self._command(args)
-    elseif self._rt.mq and self._rt.mq.cmd then
-        self._rt.mq.cmd("/fct " .. args)
     end
 end
 
@@ -113,37 +112,115 @@ local function min_step_index(amount)
     return idx
 end
 
--- How much bigger the UI font is than ImGui's default 13 px, for pixel offsets such as SameLine.
--- Measured from the font itself (a line's height is the font size); 1 if it cannot be measured.
-local function ui_scale()
+-- Width and height of `text` in the current font (a line's height is the font size); nil when the
+-- binding cannot measure it.
+local function measure(text)
     if ui and ui.CalcTextSize then
-        local ok, w, h = pcall(ui.CalcTextSize, "M")
-        if ok and type(w) == "table" then h = w.y or w[2] end
-        if ok and type(h) == "number" and h > 0 then
-            return math.max(0.75, math.min(4, h / 13))
-        end
+        local ok, w, h = pcall(ui.CalcTextSize, text)
+        if ok and type(w) == "table" then w, h = w.x or w[1], w.y or w[2] end
+        if ok and type(w) == "number" then return w, h end
+    end
+    return nil
+end
+
+-- How much bigger the UI font is than ImGui's default 13 px, for pixel offsets such as SameLine.
+-- Measured from the font itself; 1 if it cannot be measured.
+local function ui_scale()
+    local _, h = measure("M")
+    if type(h) == "number" and h > 0 then
+        return math.max(0.75, math.min(4, h / 13))
     end
     return 1
 end
 
--- One row of the Categories tab. Returns true when something changed.
-local function category_row(entry, c, scale)
+-- The room left on the current line, in pixels; nil when the binding cannot say.
+local function avail_width()
+    if ui and ui.GetContentRegionAvail then
+        local ok, w = pcall(ui.GetContentRegionAvail)
+        if ok and type(w) == "table" then w = w.x or w[1] end
+        if ok and type(w) == "number" and w > 0 then return w end
+    end
+    return nil
+end
+
+-- Where a line starts inside the window (its left padding), in SameLine's terms.
+local function line_start_x()
+    if ui and ui.GetCursorPos then
+        local ok, x = pcall(ui.GetCursorPos)
+        if ok and type(x) == "table" then x = x.x or x[1] end
+        if ok and type(x) == "number" then return x end
+    end
+    return 8 -- ImGui's default window padding
+end
+
+-- The Categories columns, [x] Name | colour | Min slider "Min", laid out once a frame.
+local cols = { color_x = 0, color_w = 0, min_x = 0, min_w = 0 }
+local widest_name, widest_at_h = nil, nil -- the widest name, and the font height it was measured at
+
+-- Lays the columns out in the room the window has now, so all of them follow its width: the names
+-- get what the widest one needs, and the colour and Min columns share the rest, 3 to 2. The colour
+-- picker used to take ImGui's default width (a share of the window) while the Min slider stayed
+-- at a fixed place and size, so resizing the window ran the two into each other.
+-- When the binding cannot give the window's width: 1.1.0's fixed columns.
+local function layout_columns(scale)
+    local avail = avail_width()
+    if not avail then
+        cols.color_x, cols.color_w = 200 * scale, 130 * scale
+        cols.min_x, cols.min_w = 340 * scale, 110 * scale
+        return cols
+    end
+
+    local _, font_h = measure("M")
+    font_h = (type(font_h) == "number" and font_h > 0) and font_h or 13 * scale
+    if widest_at_h ~= font_h then
+        widest_name, widest_at_h = 0, font_h
+        for i = 1, #CATEGORY_LIST do
+            local w = measure(CATEGORY_LIST[i].label)
+            if not w then
+                widest_name = nil
+                break
+            end
+            if w > widest_name then widest_name = w end
+        end
+    end
+
+    local gap = 12 * scale
+    local names_w = 200 * scale
+    if widest_name then
+        -- The checkbox is a square one frame high (the font plus its padding), then a small space.
+        names_w = font_h + 6 * scale + 4 * scale + widest_name + gap
+    end
+    local min_label = (measure("Min") or 22 * scale) + 4 * scale
+    local share = avail - names_w - gap - min_label
+    local color_w = math.max(110 * scale, share * 0.6)
+    local min_w = math.max(60 * scale, share - color_w)
+
+    local x0 = line_start_x()
+    cols.color_x, cols.color_w = x0 + names_w, color_w
+    cols.min_x, cols.min_w = x0 + names_w + color_w + gap, min_w
+    return cols
+end
+
+-- One row of the Categories tab, in the columns layout_columns gave. Returns true when something
+-- changed.
+local function category_row(entry, c, col)
     local dirty = false
     local c_en, ch_c = ImGui.Checkbox(entry.label, c.enabled)
     if ch_c then
         c.enabled = c_en
         dirty = true
     end
-    ImGui.SameLine(200 * scale)
+    ImGui.SameLine(col.color_x)
     if ui and ui.ColorEdit3 then
+        ImGui.SetNextItemWidth(col.color_w)
         local nr, ng, nb, ch_col = ui.ColorEdit3("##col", c.color[1], c.color[2], c.color[3])
         if ch_col then
             c.color[1], c.color[2], c.color[3] = nr, ng, nb
             dirty = true
         end
     end
-    ImGui.SameLine(340 * scale)
-    ImGui.SetNextItemWidth(110 * scale)
+    ImGui.SameLine(col.min_x)
+    ImGui.SetNextItemWidth(col.min_w)
     local idx = min_step_index(c.min_amount)
     local new_idx, ch_min = ImGui.SliderInt("Min", idx, 1, #MIN_STEPS,
         c.min_amount == 0 and "any" or ("min " .. formatter.format_number(c.min_amount)))
@@ -241,12 +318,12 @@ function ConfigWindow:_tab_categories(cfg)
     end
     ImGui.Separator()
 
-    local scale = ui_scale()
+    local col = layout_columns(ui_scale()) -- here, where the first row starts
     for _, entry in ipairs(CATEGORY_LIST) do
         local c = cfg.categories[entry.key]
         if c then
             ImGui.PushID(entry.key)
-            if guard_mod.closing(ImGui.PopID, category_row, entry, c, scale) then
+            if guard_mod.closing(ImGui.PopID, category_row, entry, c, col) then
                 dirty = true
             end
         end

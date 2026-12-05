@@ -18,7 +18,10 @@ end
 -- opts: spawns (list), player (fields merged over the default), xtargets ([slot] = record)
 local function fake_world(opts)
     opts = opts or {}
-    local w = { registered = {}, queue = {}, emitted = {}, upgraded = {}, now = 1000, spawn_reads = 0 }
+    -- w.hp[id]: a spawn's HP percent as hailstone.spawn(id) reports it (100 by default);
+    -- w.hp_reads counts those reads.
+    local w = { registered = {}, queue = {}, emitted = {}, upgraded = {}, now = 1000, spawn_reads = 0,
+                hp = {}, hp_reads = 0 }
     local player = { name = SELF, spawn_id = 1, target_id = 0, pet_id = 0 }
     for k, v in pairs(opts.player or {}) do player[k] = v end
     w.player = player
@@ -51,6 +54,15 @@ local function fake_world(opts)
             return opts.spawns or {}
         end,
         get_xtarget = function(i) return (opts.xtargets or {})[i] end,
+        get_spawn = function(id)
+            w.hp_reads = w.hp_reads + 1
+            for _, sp in ipairs(opts.spawns or {}) do
+                if sp.id == id then
+                    return { id = id, name = sp.name, corpse = sp.corpse, hp_percent = w.hp[id] or 100 }
+                end
+            end
+            return nil
+        end,
     }
     w.anchors = { get_visible_candidates = function() return {} end }
     w.adapter = events_mod.new(w.rt, w.anchors, function(ev)
@@ -127,6 +139,39 @@ function M.test_targets_resolve_to_spawns(T)
                             xtargets = { [23] = { type = 1, spawn_id = 102 } } })
     local out3 = w3.feed("You crush a goblin warrior for 379 points of damage.")
     T.assert_eq(out3[1].target_id, 102, "slot 23 of 25 read")
+end
+
+function M.test_hp_watch_finds_the_mob_hit(T)
+    -- Two goblin warriors on the extended target list; you target 102 after putting a DoT on 101.
+    local w = fake_world({ spawns = ZONE, player = { target_id = 102 },
+                           xtargets = { [1] = { spawn_id = 101 }, [2] = { spawn_id = 102 } } })
+    local tick = "A goblin warrior has taken 50 damage from your Flame Lick."
+    -- 100 ms apart: lines within 50 ms of each other are one AoE burst, spread over the mobs.
+    T.assert_eq(w.feed("You crush a goblin warrior for 379 points of damage.", 40)[1].target_id, 102,
+        "your swing: your target")
+    T.assert_eq(w.feed(tick, 100)[1].target_id, 102, "first look at their HP: nothing to compare yet")
+
+    w.hp[101] = 93 -- the tick's HP arrives with its line
+    T.assert_eq(w.feed(tick, 100)[1].target_id, 101, "the warrior whose HP fell")
+    T.assert_eq(w.feed(tick, 100)[1].target_id, 102, "a drop counts once: next poll, back to the target")
+
+    w.hp[101], w.hp[102] = 85, 90 -- both hit at once: the drop does not decide
+    T.assert_eq(w.feed(tick, 100)[1].target_id, 102, "your target, as without HP")
+
+    -- No combat for a while: the watch stops, and an old HP cannot pass for a fresh drop.
+    local reads = w.hp_reads
+    for _ = 1, 10 do
+        w.now = w.now + 1000
+        w.adapter:poll()
+    end
+    T.assert_true(w.hp_reads - reads <= 5 * 2, "it stopped reading HP once combat went quiet")
+    w.hp[101] = 40
+    T.assert_eq(w.feed(tick, 100)[1].target_id, 102, "no false drop after the pause")
+
+    -- Mobs with a name of their own are never watched.
+    local w2 = fake_world({ spawns = ZONE, xtargets = { [1] = { spawn_id = 103 } } })
+    for _ = 1, 5 do w2.feed("You crush Otherguy for 10 points of damage.", 40) end
+    T.assert_eq(w2.hp_reads, 0, "nothing to tell apart, nothing read")
 end
 
 function M.test_heal_crit_through_adapter(T)

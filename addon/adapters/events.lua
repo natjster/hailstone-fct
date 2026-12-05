@@ -29,6 +29,13 @@ M.WORLD_MISS_REFRESH_MS = 250
 
 local MAX_XTARGET_SLOTS = 30
 
+-- HP watch: which of several mobs with one name a hit landed on. The server sends the HP (as a
+-- whole percent, when it changes) of every mob on the extended target list and of your target,
+-- and it arrives with the hit's chat line. So each poll looks at those mobs, and the one whose HP
+-- just fell is the one hit. Only mobs that share their name with another are watched, and only
+-- while combat lines keep coming: after this long without one the watch stops.
+M.HP_WATCH_IDLE_MS = 5000
+
 -- upgrade_fn(ev), optional: called when a crit line arrives after the hit it belongs to, with the
 -- hit's event (already passed to emit_fn) now marked is_crit.
 function M.new(runtime, anchors, emit_fn, get_cfg_fn, upgrade_fn)
@@ -43,7 +50,9 @@ function M.new(runtime, anchors, emit_fn, get_cfg_fn, upgrade_fn)
         _mode     = "mq_event",
         _names    = {},
         _player   = nil, -- read once per poll
-        _world    = nil, -- { at_ms, index, xtargets }
+        _world    = nil, -- { at_ms, index, xtargets, watch, watching }
+        _hp_prev  = {},  -- [spawn_id] = HP percent at the last poll, for the watched mobs
+        _hp_dropped = {}, -- [spawn_id] = true: HP fell since the last poll
     }, EventsAdapter)
     -- Built once, not per line: the parser keeps it with each recent hit.
     self._on_upgrade = function(ev) self:_upgrade_event(ev) end
@@ -73,8 +82,64 @@ function EventsAdapter:_get_world(now_ms, force)
         index    = resolver_mod.build_index(self._rt.get_spawns()),
         xtargets = xtargets,
     }
+    self:_pick_watch(w, p)
     self._world = w
     return w
+end
+
+-- The mobs whose HP to watch: on the extended target list or targeted (the server sends only
+-- their HP), alive, and sharing their name with another live mob (else there is nothing to tell).
+function EventsAdapter:_pick_watch(w, player)
+    local watch, watching = {}, {}
+    local function consider(id)
+        local sp = w.index.by_id[id]
+        if not sp or sp.corpse or watching[id] then return end
+        local alive = 0
+        for _, other in ipairs(w.index.by_norm[resolver_mod.normalize_name(sp.name)] or {}) do
+            if not other.corpse then alive = alive + 1 end
+        end
+        if alive > 1 then
+            watch[#watch + 1] = id
+            watching[id] = true
+        end
+    end
+    for id in pairs(w.xtargets) do consider(id) end
+    local target = tonumber(player and player.target_id) or 0
+    if target ~= 0 then consider(target) end
+    w.watch, w.watching = watch, watching
+
+    -- A mob no longer watched loses its last HP: if it comes back, an old value would look like a drop.
+    for id in pairs(self._hp_prev) do
+        if not watching[id] then self._hp_prev[id] = nil end
+    end
+end
+
+-- Compares each watched mob's HP with the last poll's and marks the ones that fell. Runs at the
+-- start of a poll, before its chat lines: the HP for a hit arrives with the hit's line.
+function EventsAdapter:_watch_hp(now_ms)
+    local dropped, prev = self._hp_dropped, self._hp_prev
+    for id in pairs(dropped) do dropped[id] = nil end
+
+    local w = self._world
+    if not w or not w.watch or #w.watch == 0 or not self._rt.get_spawn
+        or (now_ms - w.at_ms) > M.HP_WATCH_IDLE_MS then
+        for id in pairs(prev) do prev[id] = nil end
+        return
+    end
+    for i = 1, #w.watch do
+        local id = w.watch[i]
+        local sp = self._rt.get_spawn(id)
+        local hp = sp and not sp.corpse and tonumber(sp.hp_percent)
+        if hp then
+            local before = prev[id]
+            if before and hp < before then
+                dropped[id] = true
+            end
+            prev[id] = hp
+        else
+            prev[id] = nil
+        end
+    end
 end
 
 -- The world, re-read early when `name` is not in it and the index is older than WORLD_MISS_REFRESH_MS.
@@ -113,11 +178,12 @@ function EventsAdapter:_dispatch_event(ev)
     if not ev.target_id or ev.target_id == 0 then
         local w = self:_world_knowing(ev.target_name, now_ms)
         ev.target_id = self._resolver:resolve_target(ev.target_name, ev, {
-            player   = player,
-            index    = w.index,
-            xtargets = w.xtargets,
-            visible  = self._anchors:get_visible_candidates(),
-            now_ms   = now_ms,
+            player     = player,
+            index      = w.index,
+            xtargets   = w.xtargets,
+            visible    = self._anchors:get_visible_candidates(),
+            now_ms     = now_ms,
+            hp_dropped = self._hp_dropped,
         })
     end
 
@@ -201,10 +267,11 @@ function EventsAdapter:poll(player)
     if p and p.name then
         self._parser:set_self_name(p.name)
     end
+    local now_ms = self._rt.get_time_ms()
+    self:_watch_hp(now_ms)
     if self._mode == "mq_event" and self._rt.mq and self._rt.mq.doevents then
         pcall(self._rt.mq.doevents)
     end
-    local now_ms = self._rt.get_time_ms()
     local expired = self._parser:flush_expired_crits(now_ms)
     for i = 1, #expired do
         self:_dispatch_event(expired[i])
@@ -215,6 +282,8 @@ function EventsAdapter:reset()
     self._parser:reset()
     self._resolver:reset()
     self._world = nil -- a new zone: its spawns mean nothing here
+    for id in pairs(self._hp_prev) do self._hp_prev[id] = nil end
+    for id in pairs(self._hp_dropped) do self._hp_dropped[id] = nil end
 end
 
 function EventsAdapter:shutdown()

@@ -45,6 +45,7 @@ local suites = {
     "test_init_flow",
     "test_aggregator",
     "test_layout",
+    "test_privacy",
 }
 
 for _, suite_name in ipairs(suites) do

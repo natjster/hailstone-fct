@@ -71,6 +71,111 @@ function M.test_player_position_from_own_spawn(T)
     T.assert_eq(r:resolve_target("a goblin", ev, ctx), 302, "melee picks the goblin in reach")
 end
 
+local OUT, PET = constants.DIRECTIONS.OUTGOING, constants.DIRECTIONS.PET
+local C = constants.CATEGORIES
+
+function M.test_own_swings_land_on_your_target(T)
+    -- Your target (102) is off screen; the other skeleton is on the extended target list, was
+    -- fought a moment ago and is on screen. It outscored the target, but melee only hits the target.
+    local function setup()
+        local r = resolver_mod.new()
+        r:mark_combatant(101, 990)
+        local ctx = {
+            player = { spawn_id = 1, target_id = 102, x = 0, y = 0, z = 0 },
+            spawns = {
+                { id = 101, name = "a_decaying_skeleton00", x = 5, y = 0, z = 0 },
+                { id = 102, name = "a_decaying_skeleton01", x = 20, y = 0, z = 0 },
+            },
+            xtargets = { [101] = true },
+            visible = { [101] = true },
+            now_ms = 1000,
+        }
+        return r, ctx
+    end
+    local r, ctx = setup()
+    T.assert_eq(r:resolve_target("a decaying skeleton", { direction = OUT, category = C.MELEE, amount = 80, timestamp_ms = 1000 }, ctx),
+        102, "a hit goes to your target")
+    T.assert_eq(r:resolve_target("a decaying skeleton", { direction = OUT, category = C.AVOID, amount = 0, timestamp_ms = 1000 }, ctx),
+        102, "and so does a miss")
+    r, ctx = setup()
+    T.assert_eq(r:resolve_target("a decaying skeleton", { direction = OUT, category = C.MELEE, amount = 80,
+        subkind = constants.SUBKINDS.RAMPAGE, timestamp_ms = 1000 }, ctx), 101, "a rampage is scored as before")
+end
+
+function M.test_mobs_beyond_melee_reach_are_ruled_out(T)
+    local r = resolver_mod.new()
+    r:mark_combatant(101, 990)
+    local ctx = {
+        player = { spawn_id = 1, target_id = 0 },
+        spawns = {
+            { id = 1, name = "Testchar", x = 0, y = 0, z = 0 },
+            { id = 50, name = "Testpet", owner = 1, x = 500, y = 0, z = 0 },
+            { id = 101, name = "a_goblin00", x = 200, y = 0, z = 0 },
+            { id = 102, name = "a_goblin01", x = 10, y = 0, z = 0 },
+            { id = 103, name = "a_goblin02", x = 505, y = 0, z = 0 },
+        },
+        xtargets = { [101] = true, [103] = true },
+        visible = { [101] = true, [103] = true },
+        now_ms = 1000,
+    }
+    local melee = { direction = OUT, category = C.MELEE, amount = 40, timestamp_ms = 1000 }
+    T.assert_eq(r:resolve_target("a goblin", melee, ctx), 102, "the goblins 200 and 505 away cannot be hit in melee")
+    local spell = { direction = OUT, category = C.SPELL, amount = 40, timestamp_ms = 2000 }
+    T.assert_true(r:resolve_target("a goblin", spell, ctx) ~= 102, "a spell reaches them, so scoring decides")
+
+    -- A pet swings from where it stands, not where you do.
+    local pet_hit = { direction = PET, category = C.MELEE, amount = 40, source_id = 50, timestamp_ms = 3000 }
+    T.assert_eq(r:resolve_target("a goblin", pet_hit, ctx), 103, "the goblin beside the pet")
+    local by_name = { direction = PET, category = C.MELEE, amount = 40, source_name = "Testpet", timestamp_ms = 4000 }
+    T.assert_eq(r:resolve_target("a goblin", by_name, ctx), 103, "the pet found by its name too")
+
+    -- None in reach: the positions must be off, so nobody is ruled out.
+    ctx.spawns[4].x = 300
+    T.assert_eq(r:resolve_target("a goblin", { direction = OUT, category = C.MELEE, amount = 40, timestamp_ms = 5000 }, ctx),
+        101, "still resolved, by score")
+end
+
+function M.test_hp_drop_names_the_mob_hit(T)
+    local function ctx_with(dropped)
+        return {
+            player = { spawn_id = 1, target_id = 102, x = 0, y = 0, z = 0 },
+            spawns = {
+                { id = 101, name = "a_rat00", x = 10, y = 0, z = 0 },
+                { id = 102, name = "a_rat01", x = 12, y = 0, z = 0 },
+                { id = 103, name = "a_rat02", x = 14, y = 0, z = 0 },
+            },
+            xtargets = { [101] = true, [102] = true, [103] = true },
+            now_ms = 1000,
+            hp_dropped = dropped,
+        }
+    end
+    local tick = { direction = OUT, category = C.DOT, amount = 50, timestamp_ms = 1000 }
+
+    -- Your DoT ticks on the rat you cast it on, though you have since targeted another.
+    T.assert_eq(resolver_mod.new():resolve_target("a rat", tick, ctx_with({ [101] = true })), 101,
+        "the one rat whose HP fell beats your target")
+    T.assert_eq(resolver_mod.new():resolve_target("a rat", tick, ctx_with({})), 102,
+        "with no drop seen, your target as before")
+
+    -- An AoE lands on two of the three: the numbers go to those two, never to the third.
+    local r = resolver_mod.new()
+    local ctx = ctx_with({ [101] = true, [103] = true })
+    local seen = {}
+    for i = 1, 4 do
+        local id = r:resolve_target("a rat", { direction = OUT, category = C.SPELL, amount = 300, timestamp_ms = 1000 + i }, ctx)
+        seen[id] = true
+    end
+    T.assert_true(seen[101] and seen[103] and not seen[102], "spread over the rats that took damage")
+
+    -- A miss takes no HP, so a drop (someone else's hit) says nothing about it.
+    local miss = { direction = OUT, category = C.AVOID, amount = 0, timestamp_ms = 1000 }
+    local c2 = ctx_with({ [101] = true })
+    c2.player.target_id = 0
+    T.assert_eq(resolver_mod.new():resolve_target("a rat", miss, c2), 101, "closest rat, as without the drop")
+    c2.hp_dropped = { [103] = true }
+    T.assert_eq(resolver_mod.new():resolve_target("a rat", miss, c2), 101, "the drop on 103 is ignored")
+end
+
 function M.test_pet_and_swarm_pet_attribution(T)
     local r = resolver_mod.new()
     local player = { spawn_id = 1, pet_id = 50, name = "Testchar" }

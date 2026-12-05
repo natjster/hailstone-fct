@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0 (2026-12-05)
+
+- Privacy: FCT's chat lines no longer show file paths that name your system account or the folders Hailstone is in. Hailstone copies every chat line into `logs/hailstone.log`, so an error message used to put your home folder there. Paths now start at `scripts`, and a home folder shows as `~`. A settings file that cannot be saved is named by what it holds, not by its path, which held the character's name for a per-character profile.
+- Privacy: the settings window no longer has a way to run a game command. `tools/privacy_audit.sh` now fails a release if the add-on uses anything its five permissions don't cover, so a copy installed by hand (which Hailstone gives every permission) does no more than one installed from the link. The README has a new Privacy section: what FCT reads, saves, sends (nothing) and prints.
+- Numbers land on the right one of several mobs with the same name more often:
+  - Your own melee hits and misses always go to your target (melee can hit nothing else). Rampages are still worked out from the scoring.
+  - Mobs too far away for a melee hit (75 units, measured from you or, for your pet's hits, from your pet) are ruled out for melee.
+  - FCT watches the HP of same-named mobs on your extended target list and of your target, which the server sends as it changes. The one whose HP just fell is the one hit, even when it isn't your target (a DoT you put on another mob). When several fell at once, the number goes to one of those. Nothing is read when every mob's name is unique, or after 5 seconds without combat.
+- Fixed: in the settings window's Categories tab, the colour pickers grew and shrank with the window while the Min sliders kept their place and size, so a wide window ran the two together and a narrow one cut the sliders off. All three columns now follow the window's width.
+
 ## 1.1.0 (2026-12-04)
 
 - 3D numbers: the default anchor mode is now World. Hits and heals on you rise over your own character (your own name plate's place, needing Options > Display > Show My Name in a third-person view; else the new **Over You** point in General), and your and your pets' hits rise over the mob they hit and follow it on screen. Numbers start just above the name rather than across it. Hybrid keeps hits on you in the HUD arcs. Saved settings keep their mode: switch with `/fct mode world` (new) or in General.

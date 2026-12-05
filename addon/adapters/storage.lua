@@ -145,9 +145,28 @@ function Storage:_write(path, data)
     local ok, err = pcall(mq.pickle, path, data)
     if not ok and not self._save_warned then
         self._save_warned = true -- once: a full folder would otherwise fail on every save
-        self._rt.log("Could not save settings to " .. tostring(path) .. " (" .. tostring(err) .. ").")
+        self._rt.log("Could not save " .. self:_describe(path, path) .. " ("
+            .. self:_describe(err, path) .. ").")
     end
     return ok
+end
+
+-- `text` with `path` named by what it holds, never by where it is: the folders say whose computer
+-- this is, and a profile's file name holds the character's name. FCT's messages reach Hailstone's log.
+function Storage:_describe(text, path)
+    local what = (path == self:_global_path()) and "FCT's settings" or "this character's FCT profile"
+    text = tostring(text)
+    local key = self:_character_key()
+    for _, secret in ipairs({ path, key }) do
+        if type(secret) == "string" and secret ~= "" then
+            local i, j = text:find(secret, 1, true)
+            while i do
+                text = text:sub(1, i - 1) .. what .. text:sub(j + 1)
+                i, j = text:find(secret, i + #what, true)
+            end
+        end
+    end
+    return text
 end
 
 function Storage:load()

@@ -122,8 +122,66 @@ local function dist_sq(a, b)
     return dx * dx + dy * dy + dz * dz
 end
 
+-- Distance on the ground (x, y), squared: melee reach ignores height in EQEmu.
+local function flat_dist_sq(a, b)
+    if not a or not b or not a.x or not b.x or not a.y or not b.y then return nil end
+    local dx, dy = a.x - b.x, a.y - b.y
+    return dx * dx + dy * dy
+end
+
+-- Past this distance (game units, on the ground) nothing lands a melee hit. EQEmu's reach is about
+-- twice the larger body's size: 12 for a human, about 40 for a giant. The spawn list may be a
+-- second old, so this leaves room for a mob that just ran in.
+M.MELEE_REACH = 75
+
+-- What a mob whose HP just dropped is worth: alone among the mobs with that name it is almost
+-- surely the one hit, enough to outweigh your target; with others it only narrows the choice.
+M.HP_DROP_ALONE = 150
+M.HP_DROP_SHARED = 40
+
+-- A swing of your own, hit or miss, lands on your target: melee cannot pick another. Rampages hit
+-- whoever stands near, so they are left to the scoring.
+local function is_own_swing(ev)
+    if ev.direction ~= constants.DIRECTIONS.OUTGOING then return false end
+    if ev.category ~= constants.CATEGORIES.MELEE and ev.category ~= constants.CATEGORIES.AVOID then
+        return false
+    end
+    return ev.subkind ~= constants.SUBKINDS.RAMPAGE and ev.subkind ~= constants.SUBKINDS.WILD_RAMPAGE
+end
+
+-- Damage that takes HP off a mob (a miss or a word does not).
+local function takes_hp(ev)
+    local cat = ev.category
+    return (ev.amount or 0) > 0 and (cat == constants.CATEGORIES.MELEE
+        or cat == constants.CATEGORIES.SPELL or cat == constants.CATEGORIES.DOT)
+end
+
+-- Whose melee it is, for reach: you, or your pet (by id, else by name).
+local function attacker_pos(ev, idx, me_pos)
+    if ev.direction == constants.DIRECTIONS.OUTGOING then
+        return me_pos
+    end
+    if ev.direction == constants.DIRECTIONS.PET then
+        local pet = idx.by_id[ev.source_id or 0]
+        if not pet then
+            local list = lookup(idx, ev.source_name)
+            pet = list and list[1]
+        end
+        return pet
+    end
+    return nil
+end
+
+local function by_score(a, b)
+    if a.score ~= b.score then
+        return a.score > b.score
+    end
+    return a.id < b.id
+end
+
 -- Resolves a display name to the best matching spawn_id using priority scoring & AoE spread.
--- ctx: player, spawns or index, xtargets (set of ids), visible (set of ids), now_ms.
+-- ctx: player, spawns or index, xtargets (set of ids), visible (set of ids), now_ms, and
+-- hp_dropped (set of ids whose HP fell since the last look, from the events adapter).
 function Resolver:resolve_target(target_name, ev, ctx)
     local player = ctx.player
     local self_id = (player and player.spawn_id) or 0
@@ -147,14 +205,43 @@ function Resolver:resolve_target(target_name, ev, ctx)
 
     local now_ms = ev.timestamp_ms or ctx.now_ms or 0
     local target_id = (player and player.target_id) or 0
+
+    if target_id ~= 0 and is_own_swing(ev) then
+        for _, sp in ipairs(list) do
+            if sp.id == target_id and not sp.corpse then
+                self:mark_combatant(target_id, now_ms)
+                return target_id
+            end
+        end
+    end
+
     local xtargets = ctx.xtargets or {}
     local visible = ctx.visible or {}
+    local hp_dropped = takes_hp(ev) and ctx.hp_dropped or nil
     -- The player's position: hailstone.player() may not carry one; the player's own spawn does.
     local me_pos = (player and player.x and player) or idx.by_id[self_id]
-    local candidates = {}
+    local is_melee = ev.category == constants.CATEGORIES.MELEE or ev.category == constants.CATEGORIES.AVOID
+    local swing_from = is_melee and attacker_pos(ev, idx, me_pos) or nil
 
+    -- Mobs beyond melee reach cannot have taken a melee hit. If none is in reach, the positions
+    -- are off (a stale spawn list), so none is ruled out.
+    local reach_sq = M.MELEE_REACH * M.MELEE_REACH
+    local rule_out_far = false
+    if swing_from then
+        for _, sp in ipairs(list) do
+            local d2 = not sp.corpse and flat_dist_sq(swing_from, sp)
+            if d2 and d2 <= reach_sq then
+                rule_out_far = true
+                break
+            end
+        end
+    end
+
+    local candidates = {}
+    local n_dropped = 0
     for _, sp in ipairs(list) do
-        if not sp.corpse then
+        local fd2 = rule_out_far and flat_dist_sq(swing_from, sp)
+        if not sp.corpse and not (fd2 and fd2 > reach_sq) then
             local score = 0
             if sp.id == target_id then
                 score = score + 100
@@ -169,14 +256,19 @@ function Resolver:resolve_target(target_name, ev, ctx)
             if visible[sp.id] then
                 score = score + 20
             end
+            local sd2 = is_melee and dist_sq(swing_from, sp)
+            if sd2 and sd2 <= (35 * 35) then
+                score = score + 30
+            end
             local d2 = dist_sq(me_pos, sp)
             if d2 then
-                if ev.category == constants.CATEGORIES.MELEE and d2 <= (35 * 35) then
-                    score = score + 30
-                end
                 score = score - math.min(19, math.sqrt(d2) * 0.05)
             end
-            candidates[#candidates + 1] = { id = sp.id, score = score }
+            local dropped = hp_dropped ~= nil and hp_dropped[sp.id] == true
+            if dropped then
+                n_dropped = n_dropped + 1
+            end
+            candidates[#candidates + 1] = { id = sp.id, score = score, dropped = dropped }
         end
     end
 
@@ -184,23 +276,37 @@ function Resolver:resolve_target(target_name, ev, ctx)
         return 0
     end
 
-    table.sort(candidates, function(a, b)
-        if a.score ~= b.score then
-            return a.score > b.score
+    if n_dropped > 0 then
+        local bonus = (n_dropped == 1) and M.HP_DROP_ALONE or M.HP_DROP_SHARED
+        for i = 1, #candidates do
+            if candidates[i].dropped then
+                candidates[i].score = candidates[i].score + bonus
+            end
         end
-        return a.id < b.id
-    end)
+    end
 
-    -- AoE burst spread: if identical target name repeats within 50ms for spell/dot, round-robin.
+    table.sort(candidates, by_score)
+
+    -- AoE burst spread: if identical target name repeats within 50ms for spell/dot, round-robin,
+    -- over the mobs whose HP dropped when more than one did. One mob's drop names it outright.
     local chosen = candidates[1].id
-    if #candidates > 1 and (ev.category == constants.CATEGORIES.SPELL or ev.category == constants.CATEGORIES.DOT) then
+    if #candidates > 1 and n_dropped ~= 1
+        and (ev.category == constants.CATEGORIES.SPELL or ev.category == constants.CATEGORIES.DOT) then
+        local pool = candidates
+        if n_dropped > 1 then
+            pool = {}
+            for i = 1, #candidates do
+                if candidates[i].dropped then pool[#pool + 1] = candidates[i] end
+            end
+        end
         local cur = self._aoe_cursor[norm]
         if cur and (now_ms - cur.last_ms) <= 50 then
-            cur.idx = (cur.idx % #candidates) + 1
+            cur.idx = (cur.idx % #pool) + 1
             cur.last_ms = now_ms
-            chosen = candidates[cur.idx].id
+            chosen = pool[cur.idx].id
         else
             self._aoe_cursor[norm] = { last_ms = now_ms, idx = 1 }
+            chosen = pool[1].id
         end
     end
 
