@@ -22,6 +22,7 @@ Guide for AI agents and contributors working on `hailstone-fct`.
 - `tests/` — Zero-dependency Lua unit test runner (`run_tests.lua`) and its suites (listed in `run_tests.lua`).
 - `tools/privacy_audit.sh` — Pre-publish hygiene & privacy gate.
 - `tools/sign_manifest.py` — Signs, verifies and publishes release manifests (see section 5).
+- `tools/install_dev.py` — Installs `addon/` as the in-game test script `fct-dev` (see section 4).
 
 ## 3. Hailstone Runtime Constraints & Known Pitfalls
 
@@ -54,6 +55,8 @@ Run all three checks before committing or releasing:
    ```sh
    bash tools/privacy_audit.sh
    ```
+
+4. **In game:** `python tools/install_dev.py <hailstone-folder>` puts `addon/` in `scripts/fct-dev` (its "Loaded" line says `-dev`). Switch the installed FCT off in Add-ons first (both copies claim `/fct` and draw), then `/lua run fct-dev`. Never copy files into `scripts/fct`: that is the add-on manager's install, and changed files hold back its updates. A hand-run script has every permission, so check permission-related changes with the signed release installed through Add-ons.
 
 ## 5. Release & Upstream Follow-Ups
 

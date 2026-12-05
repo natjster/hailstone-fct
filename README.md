@@ -68,3 +68,11 @@ To check a download yourself: `python tools/sign_manifest.py verify hailstone-ad
 lua tests/run_tests.lua
 ./tools/privacy_audit.sh
 ```
+
+To try changes in game, install them beside the released FCT as the test script `fct-dev`:
+
+```sh
+python tools/install_dev.py <hailstone-folder>
+```
+
+Then switch FCT off in Add-ons, run `/lua run fct-dev` (it says "Loaded v<version>-dev"), stop it with `/fct stop` and switch FCT back on. The test copy has every permission, as any script put in by hand does; install the signed release through Add-ons to check the real ones.
