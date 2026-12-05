@@ -1,0 +1,62 @@
+# AGENTS.md — Hailstone Floating Combat Text (`hailstone-fct`)
+
+Guide for AI agents and contributors working on `hailstone-fct`.
+
+## 1. Project Overview
+
+- **Target Client:** `projecthailstone/hailstone-client` (`0.7.4-beta+`)
+- **Add-on Kind & Packaging:** Pure Lua 5.5 + Dear ImGui (`kind script`, `package any`, `autoload 1`, MIT license)
+- **Add-on ID:** `fct`
+- **Capabilities (`caps`):** `read,commands,events,ui,extend` (with `required_tlos none`, `suggested_tlos none`)
+
+## 2. Repository Layout
+
+- `addon/init.lua` — Entry point, `/fct` slash command binding, `hailstone.menu`/`hailstone.option` integration, zone-change cleanup, and main loop.
+- `addon/core/` — **100% pure Lua** (zero Hailstone or ImGui globals; must remain offline-testable):
+  - `constants.lua`, `config_schema.lua`, `pool.lua`, `animator.lua`, `formatter.lua`, `parser.lua`, `entity_resolver.lua`, `aggregator.lua`, `layout.lua`, `guard.lua`.
+- `addon/adapters/` — Thin, `pcall`-guarded Hailstone/MQ runtime glue:
+  - `runtime.lua`, `anchors.lua`, `events.lua`, `storage.lua`, `test_harness.lua`.
+- `addon/ui/` — Dear ImGui rendering:
+  - `overlay.lua` (`"##fct_overlay"` click-through renderer)
+  - `config_window.lua` (tabbed `/fct` settings UI)
+- `tests/` — Zero-dependency Lua unit test runner (`run_tests.lua`) and its suites (listed in `run_tests.lua`).
+- `tools/privacy_audit.sh` — Pre-publish hygiene & privacy gate.
+
+## 3. Hailstone Runtime Constraints & Known Pitfalls
+
+- **Unsupported ImGui Widgets:** `ImGui.InputInt` is **not** exposed in Hailstone's Lua ImGui binding (calling it throws `attempt to call a nil value`). Use `ImGui.SliderInt`, `ImGui.SliderFloat`, `ImGui.BeginCombo`, or `ui.ColorEdit3` instead.
+- **Drawing Errors End the Script:** Hailstone stops a script whose `mq.imgui.init` callback raises. Draw code runs under `core/guard.lua`: each settings tab is its own guarded method between `BeginTabItem`/`EndTabItem`, Push/Begin pairs inside a tab go through `guard.closing`, and the overlay undoes its font/foreground pushes before `End`. Keep new widgets inside that structure.
+- **`ImGui.Begin` Return Order:** Hailstone's `ImGui` table is a compat layer over `ui.*` that follows MacroQuest: `ImGui.Begin(name, open, flags)` returns `(still_open, visible)`, and with `open == nil` just `visible`. Native `ui.Begin` returns `(visible, open)`. Don't mix them. The overlay never draws without all of its `ImGuiWindowFlags` (it would take the mouse).
+- **Amount-less Lines:** Falling, drowning, lava, damage shields and traps (eqstr 12118-12141) carry no amount; they are `env` events with a subkind and show as a word. Never let a 0 reach the screen as a number, and don't merge words.
+- **Overlay Window Naming:** The overlay window must be named `"##fct_overlay"` (empty prefix before `##`) so Hailstone Layout Profiles ignore it.
+- **Nameplate Observer:** `hailstone.nameplates.Register(name, fn)` requires `extend` and returns a handle, or `nil` and a reason (it does not raise; still `pcall` it); `Unregister` takes that handle. The observer must **always return `nil`** so stock and third-party nameplates remain untouched. It is called with **one frame table** (`serial, now_ms, dt_ms, font_size, viewport, candidates`); each candidate has `x, y` (projected head point, window pixels), `depth`, `native_scale`, a read-only `spawn` snapshot (`id`) and a `context`. Plates are the only screen positions Lua gets (no projection function). Your own plate is a candidate only with Show My Name on in a third-person view, so `anchors:resolve_self` falls back to its last place, then the `over_you` HUD point.
+- **Sandboxed Persistence:** Never write inside `scripts/fct/`. All config/profile writes must stay strictly inside `mq.configDir` via `mq.pickle` and `loadfile(path, "t", {})`. `mq.configDir` is the add-on's own folder only for a store install; a script copied in by hand gets the shared `scripts/config/`, so `adapters/storage.lua` adds `fct/` unless the path already ends in it.
+- **Raw Spawn Names:** `hailstone.spawns()` names keep underscores and the spawn number (`a_rat01`, `Name`s_Animated_Corpse00`); chat says "a rat". Match through `entity_resolver.normalize_name` / `build_index`, never by raw string. Swarm pets have no `owner`, only a name starting with the owner's. Read the spawn list through the events adapter's cached index, not per line.
+- **Lua 5.5 Sandbox:** No `io`, `string.dump`, or `__gc`. The client enforces a 3 ms preemptive yield slice. A frame allocates nothing (`test_overlay_frames_allocate_nothing` holds it to that): walk the pool with `pool:capacity()` / `pool:slot_at(i)` rather than a closure, reuse lists, define sort comparators once, and give the anchors the window size once a frame (`ui.GetIO()` builds a new table on every call).
+- **Chat Filter Dependency:** `mq.event` receives full English combat lines regardless of client Hit Mode, but EQ's built-in chat filters can suppress melee lines before `mq.event` sees them.
+- **One Catch-All `mq.event`:** Hailstone's `mq.event` matches like MacroQuest's (case ignored, whole line) and fires **every** registered event whose mask matches. Never register overlapping masks; FCT registers a single `#*#` event and classifies lines in `core/parser.lua`.
+- **Project Triune Line Shapes:** Triune prints the character's name where stock EQEmu prints "You" (`Name hit a rat for 50 points of non-melee damage.`), appends the spell (`... damage. (Flame Lick)`, `You deliver a critical blast! (3190) (Flame Lick)`), and tags pets (`Pet (Owner: Name) hit ...`). Test parser changes against these shapes, with names anonymized. Heal crit amounts are what the heal could have done, not what it did (lifetap: about twice the damage, then `Name has healed himself for 2 ...`); they pair with the caster's next heal, never backwards and never alone. A crit after its hit reaches `init.lua`'s `upgrade_event` through the events adapter, which re-shows the hit as a crit. DoT on you: `You have taken N damage from <caster> by <spell>` (no period).
+
+## 4. Verification Commands
+
+Run all three checks before committing or releasing:
+
+1. **Offline Unit Tests** (using `lua` or Python `lupa` with Lua 5.5 if `lua` is not on `PATH`):
+   ```sh
+   lua tests/run_tests.lua
+   ```
+2. **Lua Syntax Check** (`luac -p` or `load(src, name, "t")` on all `.lua` files):
+   ```sh
+   find addon -name '*.lua' -exec luac -p {} +
+   ```
+3. **Privacy & Hygiene Audit** (must pass with zero matches; never commit local OS paths, usernames, IPs, secrets, or proprietary EQ assets; keep `addon/` strictly `.lua` text files). Works with or without git; outside a git work tree it checks every file in the folder:
+   ```sh
+   bash tools/privacy_audit.sh
+   ```
+
+## 5. Release & Upstream Follow-Ups
+
+- **Releasing:** set `M.VERSION` in `addon/core/constants.lua` and a `## <version>` heading in `CHANGELOG.md`, then push a tag `v<version>`. `.github/workflows/release.yml` tests, packages `addon/` with Hailstone's `tools/make_addon.py` (checked out from `projecthailstone/hailstone-client`) and publishes a GitHub release with `hailstone-addon.txt` and `fct-<version>.zip`. Players install by pasting the repository link in Add-ons; the client reads the newest release's `hailstone-addon.txt`.
+- **Signing (optional; required for the store):** `hailstone_sign` is built with the Hailstone client (`build/hailstone_sign`). `hailstone_sign keygen <secret-key-file>` once, then `hailstone_sign sign <secret-key-file> hailstone-addon.txt` on each release's manifest and replace the release asset. Keep the secret key outside the repository (`*.secret` is ignored) and sign every release with the same key: Hailstone refuses an update signed with another key, so its players would have to reinstall. Decide on signing before others install it, since going from unsigned to signed may count as a change of key.
+- **Store listing:** once releases are signed, open a pull request on `projecthailstone/hailstone-addon-index` adding `addon fct <owner>/<repo> <public key>`.
+- **Optional Upstream `hailstone-client` PRs:** `adapters/anchors.lua` and `adapters/events.lua` already auto-detect `hailstone.world_to_screen` and `hailstone.on_combat` if added upstream, which would allow dropping `extend` from `caps` in a future release.

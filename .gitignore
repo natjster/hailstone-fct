@@ -1,0 +1,29 @@
+# Build, packaging & release output
+release/
+dist/
+*.zip
+hailstone-addon.txt
+
+# Signing keys (NEVER commit Ed25519 secret keys!)
+*.secret
+*.key
+*.pem
+keys/
+
+# Local user configs, saved profiles, logs & test dumps
+config/
+profiles/
+*.log
+eqlog_*.txt
+*.ini
+*.bak
+test-output/
+
+# Editor / IDE / OS junk
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+Desktop.ini

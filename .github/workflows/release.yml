@@ -1,0 +1,69 @@
+name: Release
+
+# Push a tag v<version> (matching M.VERSION in addon/core/constants.lua) to publish a release that
+# Hailstone can install from this repository's link: hailstone-addon.txt plus fct-<version>.zip.
+on:
+  push:
+    tags: [ 'v*' ]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Lua 5.4
+        run: sudo apt-get update && sudo apt-get install -y lua5.4
+
+      - name: Test
+        run: |
+          find addon -name '*.lua' -exec luac5.4 -p {} +
+          lua5.4 tests/run_tests.lua
+          bash tools/privacy_audit.sh
+
+      - name: Check the tag matches the add-on's version
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          grep -q "M.VERSION = \"$VERSION\"" addon/core/constants.lua \
+            || { echo "Tag $GITHUB_REF_NAME does not match M.VERSION in addon/core/constants.lua"; exit 1; }
+          grep -q "^## $VERSION" CHANGELOG.md \
+            || { echo "CHANGELOG.md has no '## $VERSION' heading"; exit 1; }
+
+      - name: Get Hailstone's add-on packer
+        uses: actions/checkout@v4
+        with:
+          repository: projecthailstone/hailstone-client
+          path: hailstone-client
+          sparse-checkout: tools
+
+      - name: Package
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          python3 hailstone-client/tools/make_addon.py \
+            --name fct --kind script --version "$VERSION" \
+            --caps read,commands,events,ui,extend \
+            --required-tlos none --suggested-tlos none \
+            --autoload --min-client 0.7.4-beta \
+            --author "Hailstone FCT Contributors" \
+            --description "Floating combat text: your hits rise over the mobs you hit, and hits on you over your character." \
+            --notes "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}" \
+            --dir addon --out release
+          ls -l release
+          cat release/hailstone-addon.txt
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          NOTES="Install from Hailstone's Add-ons screen: paste https://github.com/${GITHUB_REPOSITORY} and press Look.
+          Changes: see CHANGELOG.md (## ${VERSION})."
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" release/hailstone-addon.txt "release/fct-${VERSION}.zip" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" release/hailstone-addon.txt "release/fct-${VERSION}.zip" \
+              --title "FCT ${VERSION}" --notes "$NOTES"
+          fi

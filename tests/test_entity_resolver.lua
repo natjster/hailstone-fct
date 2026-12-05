@@ -1,0 +1,104 @@
+local constants    = require("core.constants")
+local resolver_mod = require("core.entity_resolver")
+
+local M = {}
+
+function M.test_normalize_matches_chat_to_raw_spawn_names(T)
+    local n = resolver_mod.normalize_name
+    T.assert_eq(n("a_rat01"), "a rat", "spawn number stripped")
+    T.assert_eq(n("a_decaying_skeleton00"), "a decaying skeleton")
+    T.assert_eq(n("A gantru moktor"), "a gantru moktor", "chat capital folded")
+    T.assert_eq(n("Shak_Dathor_Warlord00"), "shak dathor warlord")
+    T.assert_eq(n("Testchar`s_Animated_Corpse00"), "testchar`s animated corpse", "backtick kept")
+    T.assert_eq(n("Testchar"), "testchar", "player names unchanged")
+    T.assert_eq(resolver_mod.squash("a withered caretaker"), "awitheredcaretaker")
+end
+
+function M.test_duplicate_mob_names_and_aoe_spread(T)
+    local r = resolver_mod.new()
+    -- Raw names, as hailstone.spawns() gives them (chat shows "a decaying skeleton").
+    local ctx = {
+        player = { spawn_id = 1, target_id = 102, pet_id = 50, x = 0, y = 0, z = 0 },
+        spawns = {
+            { id = 101, name = "a_decaying_skeleton00", x = 10, y = 0, z = 0, corpse = false },
+            { id = 102, name = "a_decaying_skeleton01", x = 20, y = 0, z = 0, corpse = false },
+        },
+        xtargets = {},
+        visible = { [101] = true, [102] = true },
+        now_ms = 1000,
+    }
+
+    -- Melee hit prefers current target (102).
+    local melee_ev = { direction = constants.DIRECTIONS.OUTGOING, category = constants.CATEGORIES.MELEE, timestamp_ms = 1000 }
+    T.assert_eq(r:resolve_target("a decaying skeleton", melee_ev, ctx), 102, "prefers current target")
+
+    -- AoE spell hits within 50ms spread across 102 and 101.
+    local spell1 = { direction = constants.DIRECTIONS.OUTGOING, category = constants.CATEGORIES.SPELL, timestamp_ms = 1010 }
+    local spell2 = { direction = constants.DIRECTIONS.OUTGOING, category = constants.CATEGORIES.SPELL, timestamp_ms = 1020 }
+    local id1 = r:resolve_target("a decaying skeleton", spell1, ctx)
+    local id2 = r:resolve_target("a decaying skeleton", spell2, ctx)
+    T.assert_true(id1 ~= id2, "AoE burst spreads across duplicate mobs")
+end
+
+function M.test_index_lookup_squash_fallback_and_corpses(T)
+    local r = resolver_mod.new()
+    local idx = resolver_mod.build_index({
+        { id = 201, name = "a_withered_caretaker00" },
+        { id = 202, name = "a_gantru_moktor00", corpse = true },
+        { id = 203, name = "a_gantru_moktor01" },
+    })
+    local ev = { direction = constants.DIRECTIONS.OUTGOING, category = constants.CATEGORIES.SPELL, timestamp_ms = 1 }
+    local ctx = { player = { spawn_id = 1 }, index = idx, now_ms = 1 }
+    T.assert_eq(r:resolve_target("awitheredcaretaker", ev, ctx), 201, "space-less server name resolved")
+    T.assert_eq(r:resolve_target("A gantru moktor", ev, ctx), 203, "corpse skipped")
+    T.assert_true(resolver_mod.knows_name(idx, "a gantru moktor"))
+    T.assert_false(resolver_mod.knows_name(idx, "a fire beetle"))
+end
+
+function M.test_player_position_from_own_spawn(T)
+    -- hailstone.player() carries no coordinates; the player's spawn does.
+    local r = resolver_mod.new()
+    local ctx = {
+        player = { spawn_id = 1, target_id = 0 },
+        spawns = {
+            { id = 1, name = "Testchar", x = 0, y = 0, z = 0 },
+            { id = 301, name = "a_goblin00", x = 900, y = 0, z = 0 },
+            { id = 302, name = "a_goblin01", x = 12, y = 0, z = 0 },
+        },
+        now_ms = 1,
+    }
+    local ev = { direction = constants.DIRECTIONS.OUTGOING, category = constants.CATEGORIES.MELEE, timestamp_ms = 1 }
+    T.assert_eq(r:resolve_target("a goblin", ev, ctx), 302, "melee picks the goblin in reach")
+end
+
+function M.test_pet_and_swarm_pet_attribution(T)
+    local r = resolver_mod.new()
+    local player = { spawn_id = 1, pet_id = 50, name = "Testchar" }
+    local spawns = {
+        { id = 50, name = "Xabob", owner = 1 },
+        { id = 51, name = "Elemental Swarm", owner = 1 },
+        { id = 99, name = "Other Pet", owner = 2 },
+        -- Stock EQEmu swarm pets carry no owner; they are named for it.
+        { id = 61, name = "Testchar`s_Animated_Corpse00", owner = 0 },
+        { id = 62, name = "Otherguy`s_Animated_Corpse00", owner = 0 },
+    }
+    local ok1, id1 = r:is_player_pet("Xabob", player, spawns)
+    T.assert_true(ok1 and id1 == 50, "focused pet recognized")
+
+    local ok2, id2 = r:is_player_pet("Elemental Swarm", player, spawns)
+    T.assert_true(ok2 and id2 == 51, "swarm pet with owner==self recognized")
+
+    local ok3 = r:is_player_pet("Other Pet", player, spawns)
+    T.assert_false(ok3, "unrelated pet rejected")
+
+    local ok4, id4 = r:is_player_pet("Testchar`s Animated Corpse", player, spawns)
+    T.assert_true(ok4 and id4 == 61, "ownerless swarm pet named for the player recognized")
+
+    local ok5 = r:is_player_pet("Otherguy`s Animated Corpse", player, spawns)
+    T.assert_false(ok5, "another player's swarm pet rejected")
+
+    local ok6, id6 = r:is_player_pet("Testchar's warder", player, spawns)
+    T.assert_true(ok6 and id6 == 0, "named for the player but not in the list: still yours, no id")
+end
+
+return M
