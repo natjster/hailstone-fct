@@ -1,7 +1,10 @@
 name: Release
 
-# Push a tag v<version> (matching M.VERSION in addon/core/constants.lua) to publish a release that
+# Push a tag v<version> (matching M.VERSION in addon/core/constants.lua) to build a release that
 # Hailstone can install from this repository's link: hailstone-addon.txt plus fct-<version>.zip.
+# The release is made as a draft, so players never see it unsigned. Sign and publish it from your
+# own computer, where the signing key lives:
+#   python tools/sign_manifest.py release v<version> <secret-key-file>
 on:
   push:
     tags: [ 'v*' ]
@@ -62,8 +65,10 @@ jobs:
           NOTES="Install from Hailstone's Add-ons screen: paste https://github.com/${GITHUB_REPOSITORY} and press Look.
           Changes: see CHANGELOG.md (## ${VERSION})."
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" release/hailstone-addon.txt "release/fct-${VERSION}.zip" --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" release/hailstone-addon.txt "release/fct-${VERSION}.zip" \
-              --title "FCT ${VERSION}" --notes "$NOTES"
+            # Never put an unsigned manifest over one that may already be signed.
+            echo "Release $GITHUB_REF_NAME already exists; delete it first to rebuild it."
+            exit 1
           fi
+          gh release create "$GITHUB_REF_NAME" release/hailstone-addon.txt "release/fct-${VERSION}.zip" \
+            --draft --title "FCT ${VERSION}" --notes "$NOTES"
+          echo "Draft release made. Sign and publish it: python tools/sign_manifest.py release $GITHUB_REF_NAME <secret-key-file>"

@@ -21,6 +21,14 @@ A cross-platform, pure Lua 5.5 Floating Combat Text add-on for the [Hailstone Cl
 
 After installing, turn on **Options > Display > Show My Name** if you want the numbers on you to sit exactly over your character.
 
+**Signed releases:** every release's `hailstone-addon.txt` is signed with this Ed25519 key, and Hailstone only takes updates signed with it:
+
+```
+9e7679ac94fe7e6f3739a8b6351b1d8eb856019875928df874246cac9e843eda
+```
+
+To check a download yourself: `python tools/sign_manifest.py verify hailstone-addon.txt --key 9e7679ac94fe7e6f3739a8b6351b1d8eb856019875928df874246cac9e843eda --dir <folder with the zip>`.
+
 ## Slash Commands
 
 | Command | Action |

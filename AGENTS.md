@@ -21,6 +21,7 @@ Guide for AI agents and contributors working on `hailstone-fct`.
   - `config_window.lua` (tabbed `/fct` settings UI)
 - `tests/` — Zero-dependency Lua unit test runner (`run_tests.lua`) and its suites (listed in `run_tests.lua`).
 - `tools/privacy_audit.sh` — Pre-publish hygiene & privacy gate.
+- `tools/sign_manifest.py` — Signs, verifies and publishes release manifests (see section 5).
 
 ## 3. Hailstone Runtime Constraints & Known Pitfalls
 
@@ -56,7 +57,8 @@ Run all three checks before committing or releasing:
 
 ## 5. Release & Upstream Follow-Ups
 
-- **Releasing:** set `M.VERSION` in `addon/core/constants.lua` and a `## <version>` heading in `CHANGELOG.md`, then push a tag `v<version>`. `.github/workflows/release.yml` tests, packages `addon/` with Hailstone's `tools/make_addon.py` (checked out from `projecthailstone/hailstone-client`) and publishes a GitHub release with `hailstone-addon.txt` and `fct-<version>.zip`. Players install by pasting the repository link in Add-ons; the client reads the newest release's `hailstone-addon.txt`.
-- **Signing (optional; required for the store):** `hailstone_sign` is built with the Hailstone client (`build/hailstone_sign`). `hailstone_sign keygen <secret-key-file>` once, then `hailstone_sign sign <secret-key-file> hailstone-addon.txt` on each release's manifest and replace the release asset. Keep the secret key outside the repository (`*.secret` is ignored) and sign every release with the same key: Hailstone refuses an update signed with another key, so its players would have to reinstall. Decide on signing before others install it, since going from unsigned to signed may count as a change of key.
-- **Store listing:** once releases are signed, open a pull request on `projecthailstone/hailstone-addon-index` adding `addon fct <owner>/<repo> <public key>`.
+- **Releasing:** set `M.VERSION` in `addon/core/constants.lua` and a `## <version>` heading in `CHANGELOG.md`, commit, then push a tag `v<version>`. `.github/workflows/release.yml` tests, packages `addon/` with Hailstone's `tools/make_addon.py` (checked out from `projecthailstone/hailstone-client`) and makes a **draft** GitHub release with `hailstone-addon.txt` and `fct-<version>.zip`. It refuses to touch a release that already exists.
+- **Signing and publishing:** on the maintainer's computer, which holds the signing key, run `python tools/sign_manifest.py release v<version> <secret-key-file>` (needs `gh` and Python's `cryptography`). It signs the draft's manifest, checks it against the zip, replaces the asset, publishes the release, and checks what GitHub then serves. Players install by pasting the repository link in Add-ons; the client reads the newest published release's `hailstone-addon.txt`.
+- **The signing key:** releases are signed with Ed25519 key `9e7679ac94fe7e6f3739a8b6351b1d8eb856019875928df874246cac9e843eda`. Hailstone signs every manifest byte before the `signature` line, `key` line included; `tools/sign_manifest.py` writes the same lines as Hailstone's `hailstone_sign`, but keeps its key in a PKCS#8 PEM file, so keep using the script. Never commit the secret key (`*.secret` is ignored) and never change it: Hailstone refuses an update signed with another key, and every player would have to reinstall.
+- **Store listing:** the in-game store lists the add-ons in `projecthailstone/hailstone-addon-index`. FCT's line is `addon fct <owner>/<repo> <public key>`; Hailstone's maintainers merge and sign that file.
 - **Optional Upstream `hailstone-client` PRs:** `adapters/anchors.lua` and `adapters/events.lua` already auto-detect `hailstone.world_to_screen` and `hailstone.on_combat` if added upstream, which would allow dropping `extend` from `caps` in a future release.
