@@ -208,4 +208,50 @@ function M.test_bad_candidates_skipped(T)
     T.assert_true(v[6] ~= nil and v[5] == nil, "only the candidate with an id and a position")
 end
 
+function M.test_plate_context_state_and_target(T)
+    local rt = plate_runtime()
+    local a = anchors_mod.new(rt)
+    T.assert_eq(a:plate_target_id(), 0, "no target before any frame")
+    T.assert_eq(a:get_plate_state(101), nil, "no state before any frame")
+
+    rt.nameplate_cb(frame({
+        {
+            spawn = { id = 101, corpse = false },
+            x = 120, y = 200,
+            context = { hp_percent = 74, target = true, aggro_percent = 95 },
+        },
+        {
+            spawn = { id = 102, corpse = true },
+            x = 300, y = 200,
+            context = { hp_percent = 0, target = false },
+        },
+    }))
+
+    local hp, is_tgt, aggro, corpse = a:get_plate_state(101)
+    T.assert_eq(hp, 74)
+    T.assert_eq(is_tgt, true)
+    T.assert_eq(aggro, 95)
+    T.assert_eq(corpse, false)
+    T.assert_eq(a:plate_target_id(), 101)
+
+    local hp2, is_tgt2, aggro2, corpse2 = a:get_plate_state(102)
+    T.assert_eq(hp2, 0)
+    T.assert_eq(is_tgt2, false)
+    T.assert_eq(aggro2, nil)
+    T.assert_eq(corpse2, true)
+
+    -- Stale frame: spawn 101 missing from next frame.
+    rt.nameplate_cb(frame({}))
+    T.assert_eq(a:get_plate_state(101), nil, "stale frame state not returned")
+    T.assert_eq(a:plate_target_id(), 0, "target cleared when absent")
+
+    -- Clear resets state.
+    rt.nameplate_cb(frame({
+        { spawn = { id = 101 }, x = 120, y = 200, context = { hp_percent = 50, target = true } },
+    }))
+    a:clear()
+    T.assert_eq(a:get_plate_state(101), nil)
+    T.assert_eq(a:plate_target_id(), 0)
+end
+
 return M

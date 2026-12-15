@@ -206,4 +206,51 @@ function M.test_pet_and_swarm_pet_attribution(T)
     T.assert_true(ok6 and id6 == 0, "named for the player but not in the list: still yours, no id")
 end
 
+function M.test_nameplate_context_sharpens_disambiguation(T)
+    local r = resolver_mod.new()
+    local spawns = {
+        { id = 1, name = "Testchar", x = 0, y = 0, z = 0 },
+        { id = 101, name = "a_goblin00", x = 10, y = 0, z = 0, corpse = false },
+        { id = 102, name = "a_goblin01", x = 10, y = 0, z = 0, corpse = false },
+    }
+    local spell = { direction = OUT, category = C.SPELL, amount = 300, timestamp_ms = 1000 }
+
+    -- Aggro percent breaks ties when target_id is 0 and no HP drop occurred.
+    local ctx_aggro = {
+        player = { spawn_id = 1, target_id = 0, x = 0, y = 0, z = 0 },
+        spawns = spawns,
+        visible = {
+            [101] = { aggro_percent = 0 },
+            [102] = { aggro_percent = 85 },
+        },
+        now_ms = 1000,
+    }
+    T.assert_eq(resolver_mod.new():resolve_target("a goblin", spell, ctx_aggro), 102, "aggro_percent > 0 breaks tie")
+
+    -- Nameplate target_id / is_target identifies target when player.target_id is 0.
+    local ctx_tgt = {
+        player = { spawn_id = 1, target_id = 0, x = 0, y = 0, z = 0 },
+        spawns = spawns,
+        visible = {
+            [101] = { is_target = true },
+            [102] = { aggro_percent = 100 },
+        },
+        plate_target_id = 101,
+        now_ms = 2000,
+    }
+    T.assert_eq(resolver_mod.new():resolve_target("a goblin", spell, ctx_tgt), 101, "nameplate target outscores aggro")
+
+    -- Nameplate corpse flag skips freshly-dead mob even before spawn index refreshes.
+    local ctx_corpse = {
+        player = { spawn_id = 1, target_id = 0, x = 0, y = 0, z = 0 },
+        spawns = spawns,
+        visible = {
+            [101] = { corpse = true, aggro_percent = 100 },
+            [102] = { corpse = false },
+        },
+        now_ms = 3000,
+    }
+    T.assert_eq(resolver_mod.new():resolve_target("a goblin", spell, ctx_corpse), 102, "freshly-dead nameplate corpse skipped")
+end
+
 return M

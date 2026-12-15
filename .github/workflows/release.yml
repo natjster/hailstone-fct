@@ -47,7 +47,7 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           python3 hailstone-client/tools/make_addon.py \
             --name fct --kind script --version "$VERSION" \
-            --caps read,commands,events,ui,extend \
+            --caps read,commands,events,ui,packets,extend \
             --required-tlos none --suggested-tlos none \
             --autoload --min-client 0.7.4-beta \
             --author "natjster" \

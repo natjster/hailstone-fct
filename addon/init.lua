@@ -123,11 +123,13 @@ local function emit_event(ev)
     slot.is_crippling = ev.is_crippling == true
     slot.direction    = ev.direction
     slot.category     = ev.category
+    slot.subkind      = ev.subkind
     slot.amount       = ev.amount or 0
     slot.hit_count    = 1
     slot.created_ms   = ev.timestamp_ms or runtime.get_time_ms()
     slot.last_merge_ms = slot.created_ms
     slot.group_key    = anchor_key .. "|" .. ev.direction .. "|" .. ev.category .. "|" .. (is_crit and "1" or "0")
+        .. (constants.is_ds_subkind(ev.subkind) and "|ds" or "")
     slot.r, slot.g, slot.b = col[1], col[2], col[3]
     slot.text         = formatter.format_event(ev, cfg.style, 1)
 end
@@ -219,12 +221,96 @@ if runtime.hs then
         pcall(runtime.hs.menu, "Floating Combat Text", "/fct config")
     end
     if runtime.hs.option then
+        local function opt_bool(v)
+            return v == true or (type(v) == "number" and v ~= 0)
+        end
+        local OPTION_MODES = {
+            [0] = constants.ANCHOR_MODES.WORLD,
+            [1] = constants.ANCHOR_MODES.HYBRID,
+            [2] = constants.ANCHOR_MODES.SCREEN,
+        }
+        local OPTION_MODE_INDEX = {
+            [constants.ANCHOR_MODES.WORLD]  = 0,
+            [constants.ANCHOR_MODES.HYBRID] = 1,
+            [constants.ANCHOR_MODES.SCREEN] = 2,
+        }
         pcall(runtime.hs.option, {
-            name  = "enabled",
-            label = "Enable Floating Combat Text",
-            get   = function() return cfg.enabled end,
-            set   = function(v)
-                cfg.enabled = (v == true)
+            name    = "enabled",
+            label   = "Enable Floating Combat Text",
+            section = "General",
+            min     = 0,
+            max     = 1,
+            get     = function() return cfg.enabled end,
+            set     = function(v)
+                -- Hailstone passes 0/1 integers to option setters; accept booleans too.
+                cfg.enabled = opt_bool(v)
+                if not cfg.enabled then pool:clear() end
+                if storage then storage:mark_dirty(cfg) end
+            end,
+        })
+        pcall(runtime.hs.option, {
+            name    = "anchor_mode",
+            label   = "Anchor Mode (0=World, 1=Hybrid, 2=Screen)",
+            section = "General",
+            min     = 0,
+            max     = 2,
+            get     = function() return OPTION_MODE_INDEX[cfg.anchor_mode] or 0 end,
+            set     = function(v)
+                if type(v) ~= "number" or v ~= v then return end
+                local mode = OPTION_MODES[math.floor(v + 0.5)]
+                if mode and mode ~= cfg.anchor_mode then
+                    cfg.anchor_mode = mode
+                    pool:clear()
+                    if storage then storage:mark_dirty(cfg) end
+                end
+            end,
+        })
+        pcall(runtime.hs.option, {
+            name    = "draw_above_ui",
+            label   = "Draw Above UI Windows",
+            section = "General",
+            min     = 0,
+            max     = 1,
+            get     = function() return cfg.draw_above_ui end,
+            set     = function(v)
+                cfg.draw_above_ui = opt_bool(v)
+                if storage then storage:mark_dirty(cfg) end
+            end,
+        })
+        pcall(runtime.hs.option, {
+            name    = "base_font_size",
+            label   = "Base Font Size (px)",
+            section = "General",
+            min     = 12,
+            max     = 48,
+            get     = function() return cfg.style.base_font_size end,
+            set     = function(v)
+                if type(v) ~= "number" or v ~= v then return end
+                cfg.style.base_font_size = math.max(12, math.min(48, math.floor(v + 0.5)))
+                if storage then storage:mark_dirty(cfg) end
+            end,
+        })
+        pcall(runtime.hs.option, {
+            name    = "show_spell_tag",
+            label   = "Show Spell Name Tag",
+            section = "General",
+            min     = 0,
+            max     = 1,
+            get     = function() return cfg.style.show_spell_tag end,
+            set     = function(v)
+                cfg.style.show_spell_tag = opt_bool(v)
+                if storage then storage:mark_dirty(cfg) end
+            end,
+        })
+        pcall(runtime.hs.option, {
+            name    = "show_ds_tag",
+            label   = "Show Damage Shield Tag [Damage Shield]",
+            section = "General",
+            min     = 0,
+            max     = 1,
+            get     = function() return cfg.style.show_ds_tag end,
+            set     = function(v)
+                cfg.style.show_ds_tag = opt_bool(v)
                 if storage then storage:mark_dirty(cfg) end
             end,
         })

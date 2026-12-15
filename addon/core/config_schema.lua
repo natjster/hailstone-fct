@@ -63,7 +63,7 @@ function M.defaults()
             incoming_damage = { x = 0.36, y = 0.52 },
             incoming_heal   = { x = 0.64, y = 0.52 },
             outgoing_center = { x = 0.50, y = 0.36 },
-            -- Numbers on you in 3D mode when your own name plate is not drawn (Show My Name off,
+            -- Numbers on you in 3D mode when your own name plate is not drawn (Show My Name off, or
             -- first person): about where your character stands in a third-person view.
             over_you        = { x = 0.50, y = 0.40 },
         },
@@ -75,8 +75,9 @@ function M.defaults()
             rise_distance  = 78,
             arc_width      = 42,
             number_format  = constants.NUMBER_FORMATS.COMMA,
-            crit_tag       = "!",
+            crit_tag       = "",
             show_spell_tag = false,
+            show_ds_tag    = true,
         },
         performance = {
             max_active              = 45,
@@ -164,6 +165,9 @@ function M.merge_and_validate(raw)
         end
         if type(s.show_spell_tag) == "boolean" then
             cfg.style.show_spell_tag = s.show_spell_tag
+        end
+        if type(s.show_ds_tag) == "boolean" then
+            cfg.style.show_ds_tag = s.show_ds_tag
         end
     end
 

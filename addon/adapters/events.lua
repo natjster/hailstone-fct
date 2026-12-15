@@ -36,6 +36,24 @@ local MAX_XTARGET_SLOTS = 30
 -- while combat lines keep coming: after this long without one the watch stops.
 M.HP_WATCH_IDLE_MS = 5000
 
+-- Read-only OP_Damage (0x6f15) packet hook for exact incoming damage-shield / environmental amounts.
+M.OP_DAMAGE = 0x6f15
+M.OP_DAMAGE_MIN_SIZE = 30
+M.PACKET_MATCH_WINDOW_MS = 500
+M.MAX_PENDING_PACKETS = 64
+
+local ENV_PACKET_SUBKINDS = {
+    [0xf5] = constants.SUBKINDS.CHILLED,
+    [0xf6] = constants.SUBKINDS.FREEZING,
+    [0xf7] = constants.SUBKINDS.TORMENTED,
+    [0xf8] = constants.SUBKINDS.BURNED,
+    [0xf9] = constants.SUBKINDS.THORNS,
+    [0xfa] = constants.SUBKINDS.BURNING,
+    [0xfb] = constants.SUBKINDS.DROWN,
+    [0xfc] = constants.SUBKINDS.FALL,
+    [0xfd] = constants.SUBKINDS.TRAP,
+}
+
 -- upgrade_fn(ev), optional: called when a crit line arrives after the hit it belongs to, with the
 -- hit's event (already passed to emit_fn) now marked is_crit.
 function M.new(runtime, anchors, emit_fn, get_cfg_fn, upgrade_fn)
@@ -53,6 +71,14 @@ function M.new(runtime, anchors, emit_fn, get_cfg_fn, upgrade_fn)
         _world    = nil, -- { at_ms, index, xtargets, watch, watching }
         _hp_prev  = {},  -- [spawn_id] = HP percent at the last poll, for the watched mobs
         _hp_dropped = {}, -- [spawn_id] = true: HP fell since the last poll
+        _prev_self_hp = nil,
+        _prev_self_max_hp = nil,
+        _in_poll = false,
+        _poll_in_dmg = 0,
+        _poll_in_heal = 0,
+        _poll_env = {},
+        _has_packets = false,
+        _pkt_env = {},
     }, EventsAdapter)
     -- Built once, not per line: the parser keeps it with each recent hit.
     self._on_upgrade = function(ev) self:_upgrade_event(ev) end
@@ -121,15 +147,31 @@ function EventsAdapter:_watch_hp(now_ms)
     for id in pairs(dropped) do dropped[id] = nil end
 
     local w = self._world
-    if not w or not w.watch or #w.watch == 0 or not self._rt.get_spawn
+    local has_plate_state = self._anchors and type(self._anchors.get_plate_state) == "function"
+    local has_get_spawn = type(self._rt.get_spawn) == "function"
+    if not w or not w.watch or #w.watch == 0 or (not has_plate_state and not has_get_spawn)
         or (now_ms - w.at_ms) > M.HP_WATCH_IDLE_MS then
         for id in pairs(prev) do prev[id] = nil end
         return
     end
     for i = 1, #w.watch do
         local id = w.watch[i]
-        local sp = self._rt.get_spawn(id)
-        local hp = sp and not sp.corpse and tonumber(sp.hp_percent)
+        local hp
+        local resolved = false
+        if has_plate_state then
+            local plate_hp, _, _, plate_corpse = self._anchors:get_plate_state(id)
+            if plate_corpse then
+                resolved = true
+                hp = nil
+            elseif plate_hp ~= nil then
+                resolved = true
+                hp = plate_hp
+            end
+        end
+        if not resolved and has_get_spawn then
+            local sp = self._rt.get_spawn(id)
+            hp = sp and not sp.corpse and tonumber(sp.hp_percent)
+        end
         if hp then
             local before = prev[id]
             if before and hp < before then
@@ -178,12 +220,13 @@ function EventsAdapter:_dispatch_event(ev)
     if not ev.target_id or ev.target_id == 0 then
         local w = self:_world_knowing(ev.target_name, now_ms)
         ev.target_id = self._resolver:resolve_target(ev.target_name, ev, {
-            player     = player,
-            index      = w.index,
-            xtargets   = w.xtargets,
-            visible    = self._anchors:get_visible_candidates(),
-            now_ms     = now_ms,
-            hp_dropped = self._hp_dropped,
+            player          = player,
+            index           = w.index,
+            xtargets        = w.xtargets,
+            visible         = self._anchors:get_visible_candidates(),
+            plate_target_id = (self._anchors and self._anchors.plate_target_id) and self._anchors:plate_target_id() or 0,
+            now_ms          = now_ms,
+            hp_dropped      = self._hp_dropped,
         })
     end
 
@@ -211,9 +254,79 @@ function EventsAdapter:_on_chat_line(line)
     end
     local now_ms = self._rt.get_time_ms()
     local ev = self._parser:parse_line(line, now_ms, self._on_upgrade)
-    if ev then
-        self:_dispatch_event(ev)
+    if not ev then
+        return
     end
+    if self._in_poll and ev.direction == constants.DIRECTIONS.INCOMING then
+        if ev.category == constants.CATEGORIES.ENV and (ev.amount or 0) == 0 then
+            self._poll_env[#self._poll_env + 1] = ev
+            return
+        elseif (ev.amount or 0) > 0 then
+            if ev.category == constants.CATEGORIES.MELEE
+                or ev.category == constants.CATEGORIES.SPELL
+                or ev.category == constants.CATEGORIES.DOT then
+                self._poll_in_dmg = self._poll_in_dmg + ev.amount
+            elseif ev.category == constants.CATEGORIES.HEAL
+                or ev.category == constants.CATEGORIES.HOT then
+                self._poll_in_heal = self._poll_in_heal + ev.amount
+            end
+        end
+    end
+    self:_dispatch_event(ev)
+end
+
+function EventsAdapter:_prune_packets(now_ms)
+    local pkt = self._pkt_env
+    local n = #pkt
+    if n == 0 then return end
+    local j = 0
+    for i = 1, n do
+        local item = pkt[i]
+        if (now_ms - item.ts_ms) <= M.PACKET_MATCH_WINDOW_MS then
+            j = j + 1
+            pkt[j] = item
+        end
+    end
+    for i = j + 1, n do
+        pkt[i] = nil
+    end
+end
+
+function EventsAdapter:_on_damage_packet(opcode, data)
+    if type(data) ~= "string" or #data < M.OP_DAMAGE_MIN_SIZE then return end
+    local target, source, dtype, _, damage = string.unpack("<HHBI4i4", data)
+    local subkind = ENV_PACKET_SUBKINDS[dtype]
+    if not subkind or not damage or damage <= 0 then return end
+
+    local p = self._player or self._rt.get_player()
+    local self_id = tonumber(p and p.spawn_id) or 0
+    if self_id == 0 or target ~= self_id then return end
+
+    local now_ms = self._rt.get_time_ms()
+    self:_prune_packets(now_ms)
+    if #self._pkt_env >= M.MAX_PENDING_PACKETS then
+        table.remove(self._pkt_env, 1)
+    end
+    self._pkt_env[#self._pkt_env + 1] = {
+        subkind   = subkind,
+        damage    = damage,
+        source_id = source or 0,
+        ts_ms     = now_ms,
+    }
+end
+
+function EventsAdapter:_take_packet_env(subkind, now_ms)
+    self:_prune_packets(now_ms)
+    local pkt = self._pkt_env
+    for i = 1, #pkt do
+        local item = pkt[i]
+        if item.subkind == subkind
+            or (item.subkind == constants.SUBKINDS.DROWN and subkind == constants.SUBKINDS.SUFFOCATE) then
+            table.remove(pkt, i)
+            return item.damage, item.source_id
+        end
+    end
+    return nil
 end
 
 function EventsAdapter:_init()
@@ -242,6 +355,16 @@ function EventsAdapter:_init()
         end
     end
 
+    if hs and type(hs.on_packet) == "function" then
+        local ok = pcall(hs.on_packet, "zone", "in", M.OP_DAMAGE, function(opcode, data)
+            pcall(self._on_damage_packet, self, opcode, data)
+            return nil -- read-only: never drop or modify packets
+        end)
+        if ok then
+            self._has_packets = true
+        end
+    end
+
     if self._rt.mq and self._rt.mq.event then
         local ok, err = pcall(self._rt.mq.event, M.EVENT_NAME, M.EVENT_MASK, function(line)
             self:_on_chat_line(line)
@@ -267,11 +390,71 @@ function EventsAdapter:poll(player)
     if p and p.name then
         self._parser:set_self_name(p.name)
     end
+    local cur_hp = tonumber(p and p.cur_hp)
+    local max_hp = tonumber(p and p.max_hp)
+    local prev_hp, prev_max = self._prev_self_hp, self._prev_self_max_hp
+    self._prev_self_hp = cur_hp
+    self._prev_self_max_hp = max_hp
+
     local now_ms = self._rt.get_time_ms()
     self:_watch_hp(now_ms)
+    self._in_poll = true
+    self._poll_in_dmg = 0
+    self._poll_in_heal = 0
+    for i = #self._poll_env, 1, -1 do self._poll_env[i] = nil end
     if self._mode == "mq_event" and self._rt.mq and self._rt.mq.doevents then
         pcall(self._rt.mq.doevents)
     end
+    self._in_poll = false
+
+    local n_env = #self._poll_env
+    if n_env > 0 then
+        local unmatched = 0
+        for i = 1, n_env do
+            local ev = self._poll_env[i]
+            local dmg, src_id = self:_take_packet_env(ev.subkind, now_ms)
+            if dmg then
+                ev.amount = dmg
+                if src_id and src_id ~= 0 then
+                    ev.source_id = src_id
+                end
+                self._poll_in_dmg = self._poll_in_dmg + dmg
+            else
+                unmatched = unmatched + 1
+            end
+        end
+
+        if unmatched > 0 then
+            local valid_base = prev_hp ~= nil and cur_hp ~= nil
+                and (max_hp == nil or prev_max == nil or max_hp == prev_max)
+            local heal_ok = self._poll_in_heal == 0 or (max_hp ~= nil and cur_hp ~= nil and cur_hp < max_hp)
+            if valid_base and heal_ok then
+                local unexplained = (prev_hp - cur_hp) + self._poll_in_heal - self._poll_in_dmg
+                if unexplained > 0 then
+                    local base = math.floor(unexplained / unmatched)
+                    local rem = unexplained - base * unmatched
+                    local seen = 0
+                    for i = 1, n_env do
+                        local ev = self._poll_env[i]
+                        if (ev.amount or 0) == 0 then
+                            seen = seen + 1
+                            local amt = base + (seen <= rem and 1 or 0)
+                            if amt > 0 then
+                                ev.amount = amt
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        for i = 1, n_env do
+            local ev = self._poll_env[i]
+            self._poll_env[i] = nil
+            self:_dispatch_event(ev)
+        end
+    end
+
     local expired = self._parser:flush_expired_crits(now_ms)
     for i = 1, #expired do
         self:_dispatch_event(expired[i])
@@ -284,6 +467,12 @@ function EventsAdapter:reset()
     self._world = nil -- a new zone: its spawns mean nothing here
     for id in pairs(self._hp_prev) do self._hp_prev[id] = nil end
     for id in pairs(self._hp_dropped) do self._hp_dropped[id] = nil end
+    self._prev_self_hp = nil
+    self._prev_self_max_hp = nil
+    self._poll_in_dmg = 0
+    self._poll_in_heal = 0
+    for i = #self._poll_env, 1, -1 do self._poll_env[i] = nil end
+    for i = #self._pkt_env, 1, -1 do self._pkt_env[i] = nil end
 end
 
 function EventsAdapter:shutdown()

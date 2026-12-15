@@ -89,4 +89,36 @@ function M.test_merge_does_not_rewind_the_number(T)
     T.assert_false(agg:try_merge(pool, word, "hud:incoming_damage", cfg, formatter), "words never merge")
 end
 
+function M.test_damage_shield_merges_separately_with_ds_tag(T)
+    local cfg = schema.defaults()
+    cfg.performance.merge_window_ms = 500
+    local pool = pool_mod.new(45)
+    local agg = aggregator_mod.new()
+
+    local slot = pool:acquire(constants.PRIORITIES.OUTGOING_CORE)
+    slot.group_key = "spawn:10|outgoing|spell|0|ds"
+    slot.category = constants.CATEGORIES.SPELL
+    slot.subkind = constants.SUBKINDS.DAMAGE_SHIELD
+    slot.amount, slot.hit_count, slot.last_merge_ms, slot.duration = 16, 1, 1000, 1.35
+
+    local ds2 = {
+        direction = constants.DIRECTIONS.OUTGOING,
+        category = constants.CATEGORIES.SPELL,
+        subkind = constants.SUBKINDS.DAMAGE_SHIELD,
+        amount = 16,
+        timestamp_ms = 1100,
+    }
+    T.assert_true(agg:try_merge(pool, ds2, "spawn:10", cfg, formatter), "DS hits merge")
+    T.assert_eq(slot.text, "32 (x2) [Damage Shield]", "merged DS keeps [Damage Shield] tag")
+
+    local spell = {
+        direction = constants.DIRECTIONS.OUTGOING,
+        category = constants.CATEGORIES.SPELL,
+        amount = 300,
+        spell_name = "Flame Lick",
+        timestamp_ms = 1150,
+    }
+    T.assert_false(agg:try_merge(pool, spell, "spawn:10", cfg, formatter), "regular spell does not merge into DS")
+end
+
 return M

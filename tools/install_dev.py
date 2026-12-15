@@ -11,8 +11,9 @@ with `/fct stop`, and switch FCT back on in Add-ons.
 The test copy runs as a script put in by hand, which has every permission. Before publishing,
 install the signed release through Add-ons to check FCT with only the permissions it asks for.
 
-Each run replaces scripts/fct-dev completely, so files removed from addon/ go too. The add-on
-Hailstone installed in scripts/fct is never touched.
+It goes in scripts/lua/ when the client has that folder (0.7.5-beta and newer), else in scripts/.
+Each run replaces the test copy completely, so files removed from addon/ go too. The add-on
+Hailstone installed through Add-ons is never touched, and neither are FCT's saved settings.
 """
 
 import argparse
@@ -40,6 +41,9 @@ def main():
     scripts = os.path.join(os.path.abspath(args.hailstone), "scripts")
     if not os.path.isdir(scripts):
         fail(scripts + " does not exist; is " + args.hailstone + " the Hailstone folder?")
+    # 0.7.5-beta and newer run scripts only from scripts/lua/ (and move ones left in scripts/ there).
+    if os.path.isdir(os.path.join(scripts, "lua")):
+        scripts = os.path.join(scripts, "lua")
     if not os.path.isfile(os.path.join(SOURCE, "init.lua")):
         fail("addon/init.lua is missing; run this from a hailstone-fct checkout")
 

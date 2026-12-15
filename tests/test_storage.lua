@@ -46,6 +46,14 @@ function M.test_paths_in_fcts_own_folder(T)
     local s3 = storage_mod.new(fake_runtime("C:\\hs\\scripts\\config\\"), schema)
     T.assert_eq(s3:_global_path(), "C:\\hs\\scripts\\config/fct/settings.lua", "trailing separator trimmed")
 
+    -- Client 0.7.5-beta gives a hand-run script its own scripts/config/<script>/ too.
+    local s5 = storage_mod.new(fake_runtime(ROOT .. "/fct-dev"), schema)
+    T.assert_eq(s5:_global_path(), ROOT .. "/fct-dev/settings.lua", "test copy: its own folder, nothing added")
+    T.assert_eq(s5:_legacy_global_path(), nil, "test copy: no 1.0.0 file to look for")
+
+    local s6 = storage_mod.new(fake_runtime(ROOT .. "/fctx"), schema)
+    T.assert_eq(s6:_global_path(), ROOT .. "/fctx/fct/settings.lua", "another script's folder: fct/ added")
+
     local rt = fake_runtime(ROOT)
     local s4 = storage_mod.new(rt, schema)
     T.assert_eq(s4:_character_path(), nil, "no profile path before a character is known")

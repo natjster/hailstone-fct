@@ -357,6 +357,9 @@ function ConfigWindow:_tab_style(cfg)
 
     local stag, ch_st = ImGui.Checkbox("Show Spell Name Tag", s.show_spell_tag)
     if ch_st then s.show_spell_tag = stag; dirty = true end
+
+    local dstag, ch_ds = ImGui.Checkbox("Show Damage Shield Tag [Damage Shield]", s.show_ds_tag)
+    if ch_ds then s.show_ds_tag = dstag; dirty = true end
     return cfg, dirty
 end
 

@@ -37,6 +37,8 @@ function M.new(runtime)
         _plate_error    = false, -- an observer error is logged once
         _self_id        = 0,     -- the player's spawn id (set_self_id)
         _self           = { x = 0, y = 0, scale = 1.0, serial = -1, seen_ms = nil },
+        _plate_target_id     = 0,
+        _plate_target_serial = -1,
     }, AnchorResolver)
 
     self:init_probe()
@@ -88,6 +90,7 @@ function AnchorResolver:_on_plates(a, b)
 
     local lift = self._plate_font * M.PLATE_LIFT
     local self_id = self._self_id
+    local frame_target = 0
     for i = 1, #cands do
         local item = cands[i]
         if type(item) == "table" then
@@ -95,6 +98,8 @@ function AnchorResolver:_on_plates(a, b)
             local x, y = tonumber(item.x), tonumber(item.y)
             if id and id ~= 0 and x and y then
                 local ns = tonumber(item.native_scale) or 1.0
+                local ic = type(item.context) == "table" and item.context or nil
+                local sp = type(item.spawn) == "table" and item.spawn or nil
                 local entry = self._cache[id]
                 if not entry then
                     entry = {}
@@ -106,6 +111,13 @@ function AnchorResolver:_on_plates(a, b)
                 entry.native_scale = ns
                 entry.serial = serial
                 entry.last_seen_ms = now_ms
+                entry.hp_percent = ic and tonumber(ic.hp_percent) or nil
+                entry.is_target = (ic ~= nil and ic.target == true)
+                entry.aggro_percent = ic and tonumber(ic.aggro_percent) or nil
+                entry.corpse = (sp ~= nil and sp.corpse == true)
+                if entry.is_target then
+                    frame_target = id
+                end
                 if is_self_candidate(item, id, self_id) then
                     local s = self._self
                     s.x, s.y, s.scale, s.serial, s.seen_ms = entry.x, entry.y, ns, serial, now_ms
@@ -113,6 +125,8 @@ function AnchorResolver:_on_plates(a, b)
             end
         end
     end
+    self._plate_target_id = frame_target
+    self._plate_target_serial = serial
 end
 
 function AnchorResolver:init_probe()
@@ -160,6 +174,8 @@ function AnchorResolver:clear()
     self._visible_serial = -1
     local s = self._self
     s.serial, s.seen_ms = -1, nil -- a new zone, a new camera
+    self._plate_target_id = 0
+    self._plate_target_serial = -1
 end
 
 function AnchorResolver:shutdown()
@@ -183,7 +199,7 @@ function AnchorResolver:self_id()
 end
 
 -- Where numbers on your own character go: over your own name plate when the client draws it
--- (Options > Display > Show My Name, in a third-person view), else where it last was, else the
+-- (Nameplate Manager > Standard Names > Show My Name on 0.7.6+, or Options > Display on older clients, in a third-person view), else where it last was, else the
 -- "over_you" HUD point. Always on screen. Returns x, y, native_scale.
 function AnchorResolver:resolve_self(cfg)
     local s = self._self
@@ -305,6 +321,21 @@ function AnchorResolver:get_visible_candidates()
     self._visible = out
     self._visible_serial = self._frame_serial
     return out
+end
+
+function AnchorResolver:get_plate_state(spawn_id)
+    local entry = spawn_id and self._cache[spawn_id]
+    if entry and entry.serial == self._frame_serial then
+        return entry.hp_percent, entry.is_target, entry.aggro_percent, entry.corpse
+    end
+    return nil
+end
+
+function AnchorResolver:plate_target_id()
+    if self._plate_target_serial == self._frame_serial then
+        return self._plate_target_id
+    end
+    return 0
 end
 
 return M

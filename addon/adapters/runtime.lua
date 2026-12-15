@@ -89,7 +89,7 @@ function M.get_server_name()
     if M.hs and M.hs.server then
         local ok, s = pcall(M.hs.server)
         if ok and type(s) == "table" then
-            return s.short_name or s.name or "default"
+            return s.short_name or s.name or s.world or "default"
         elseif ok and type(s) == "string" then
             return s
         end

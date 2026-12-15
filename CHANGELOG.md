@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.0 (2026-12-15)
+
+- Compatibility with Hailstone `0.7.5-beta`–`0.7.7-beta`:
+  - Incoming damage-shield and environmental hits (`YOU are tormented!`, `YOU are burned!`, `YOU are pierced by thorns!`, `FALL`, etc.) now show exact server damage numbers read from incoming `OP_Damage` (`0x6f15`) via read-only `hailstone.on_packet` (adds `packets` to `caps`), with automatic `cur_hp`-delta fallback if `packets` is denied or unavailable.
+  - Added **Show Damage Shield Tag [Damage Shield]** (`show_ds_tag`, enabled by default) in **Style & Motion** and **Options → Addons** so non-melee damage-shield hits display `[Damage Shield]` next to the number (e.g. `52 [Damage Shield]`).
+  - Removed `!` on critical hits and `+`/`-` prefixes on heals and damage so font and color alone distinguish them.
+  - Read `context.hp_percent`, `context.target`, `context.aggro_percent`, and `spawn.corpse` directly from nameplate candidates in `anchors.lua`, cutting per-tick `hailstone.spawn()` polling in `_watch_hp` and sharpening same-name mob disambiguation.
+  - Exposed `Anchor Mode`, `Draw Above UI Windows`, `Base Font Size (px)`, and `Show Spell Name Tag` alongside `Enable Floating Combat Text` in **Options → Addons** (`section = "General"`), so Modern and Gamepad users can adjust them without opening `/fct`.
+  - Fixed: toggling **Enable Floating Combat Text** in **Options → Addons** (`hailstone.option`) always turned FCT off because Hailstone passes `0`/`1` integers to option setters rather than booleans. Disabling via **Options → Addons** now also clears active numbers, and the option is grouped under `section = "General"` (`0.7.7-beta`).
+  - `storage.lua` and `tools/install_dev.py` updated for `0.7.5-beta+`'s `scripts/lua/` layout and per-script `scripts/config/fct-dev/` folder.
+  - `runtime.get_server_name()` now falls back to `hailstone.server().world` when `name` is absent.
+  - Updated `README.md` and `AGENTS.md` for `0.7.6-beta+` Nameplate Manager (**Show My Name** under **Nameplate Manager → Standard Names**), **UI Refresh Rate**, and the Add-ons store listing.
+  - `tests/run_tests.lua` now fails on missing test suites instead of skipping them silently.
+
 ## 1.2.1 (2026-12-05)
 
 - The add-on store now names the author as natjster. Nothing else changed.

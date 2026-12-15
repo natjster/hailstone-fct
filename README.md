@@ -1,11 +1,11 @@
 # Hailstone Floating Combat Text (`fct`)
 
-A cross-platform, pure Lua 5.5 Floating Combat Text add-on for the [Hailstone Client](https://github.com/projecthailstone/hailstone-client) (`0.7.4-beta+`).
+A cross-platform, pure Lua 5.5 Floating Combat Text add-on for the [Hailstone Client](https://github.com/projecthailstone/hailstone-client) (`0.7.4-beta+`, updated for `0.7.7-beta`).
 
 ## Features
 
 - **Anchor Modes** (`/fct mode world|hybrid|screen`, or General in `/fct`):
-  - **World / 3D (Default):** Hits and heals on you rise over your own character; your and your pets' hits rise over the mob they hit, following it as the camera turns. Positions come from Hailstone's read-only `hailstone.nameplates` observer (with automatic `hailstone.world_to_screen` upgrade when available). Your own position needs **Options > Display > Show My Name** in a third-person view; without it, numbers on you use the **Over You** point (General tab). A mob that is off screen when hit gets its number in the HUD centre instead.
+  - **World / 3D (Default):** Hits and heals on you rise over your own character; your and your pets' hits rise over the mob they hit, following it as the camera turns. Positions come from Hailstone's read-only `hailstone.nameplates` observer (with automatic `hailstone.world_to_screen` upgrade when available). Your own position needs **Show My Name** in a third-person view (**EQ → UI Managers → Nameplate Manager → Standard Names** in Modern on `0.7.6-beta+`, **Options → Interface** in Gamepad, or **Options → Display** on older clients); without it, numbers on you use the **Over You** point (General tab). A mob that is off screen when hit gets its number in the HUD centre instead.
   - **Hybrid:** Your hits over the mob, as above; hits and heals on you in the HUD arcs.
   - **Screen-Space HUD:** Clean left/right arcs and center column (also activates automatically if a server policy omits `extend`).
 - **Full Combat Coverage:** Outgoing/incoming melee hits, critical hits, crippling blows, direct spells, DoTs, direct heals, HoTs, pet & swarm-pet damage, misses, dodges, parries, ripostes, blocks, invulnerability, spell resists, rune absorbs, and environmental damage.
@@ -15,11 +15,11 @@ A cross-platform, pure Lua 5.5 Floating Combat Text add-on for the [Hailstone Cl
 
 ## Installation
 
-**From its link (recommended):** on Hailstone's login screen, click **Add-ons**, paste this repository's GitHub link and press **Look**. The card shows what FCT asks to do; press **Install**. FCT starts by itself when you enter the world (or run `/lua run fct`). Installed this way it gets only the permissions listed below and can update itself (turn on its update switch in Add-ons).
+**From the Add-ons store or link (recommended):** on Hailstone's login screen, click **Add-ons** and install **fct** from the list (or paste this repository's GitHub link and press **Look**). The card shows what FCT asks to do; press **Install**. FCT starts by itself when you enter the world (or run `/lua run fct`). Installed this way it gets only the permissions listed below and can update itself (turn on its update switch in Add-ons).
 
-**By hand:** download `fct-<version>.zip` from the latest release and unpack it into a folder named `fct` inside Hailstone's `scripts` folder, so that you have `scripts/fct/init.lua`. In game, run `/lua run fct`. A script put in by hand runs with every permission and does not update itself.
+**By hand:** download `fct-<version>.zip` from the latest release and unpack it into a folder named `fct` inside Hailstone's `scripts/lua/` folder (`scripts/` on clients before `0.7.5-beta`), so that you have `scripts/lua/fct/init.lua`. In game, run `/lua run fct`. A script put in by hand runs with every permission and does not update itself.
 
-After installing, turn on **Options > Display > Show My Name** if you want the numbers on you to sit exactly over your character.
+After installing, turn on **Show My Name** (Modern `0.7.6-beta+`: **EQ → UI Managers → Nameplate Manager → Standard Names**; Gamepad: **Options → Interface**; older clients: **Options → Display**) if you want the numbers on you to sit exactly over your character.
 
 **Signed releases:** every release's `hailstone-addon.txt` is signed with this Ed25519 key, and Hailstone only takes updates signed with it:
 
@@ -54,11 +54,13 @@ To check a download yourself: `python tools/sign_manifest.py verify hailstone-ad
 | `commands` | Register the `/fct` slash command |
 | `events` | Capture full English combat & heal chat lines via `mq.event` |
 | `ui` | Render the click-through overlay, settings window, and Plugins menu entry |
+| `packets` | Read-only `hailstone.on_packet` on incoming `OP_Damage` (`0x6f15`) for exact incoming damage-shield and environmental amounts (always returns `nil`, never sends or modifies packets; falls back to `cur_hp` delta if denied) |
 | `extend` | Read projected spawn head coordinates via read-only `hailstone.nameplates.Register` (callback always returns `nil` and leaves nameplates untouched; falls back to Screen-Space HUD if denied by server policy) |
 
 ## Notes
 
-- **HUD Refresh Rate:** On `0.7.4-beta`, `mq.imgui.init` callbacks step at `ui.refresh_fps`. Setting `ui.refresh_fps = 60` or `0` in Hailstone provides the smoothest world-space tracking.
+- **HUD Refresh Rate:** `mq.imgui.init` callbacks step at the **UI Refresh Rate** (**Options → UI Refresh Rate** on `0.7.5-beta+`, default 30 FPS; `ui.refresh_fps` in `hailstone.ini` on `0.7.4-beta`). Setting `60`, `120`, or **Uncapped** provides the smoothest world-space tracking.
+- **Options → Addons:** Common settings (`Enable Floating Combat Text`, `Anchor Mode`, `Draw Above UI Windows`, `Base Font Size`, `Show Spell Name Tag`, `Show Damage Shield Tag [Damage Shield]`) are also exposed in **Options → Addons** in both Modern and Gamepad interfaces (`0.7.7-beta+`).
 - **EQ Chat Filters:** In `mq.event` mode, EverQuest's built-in chat filters for melee hits/misses must remain unhidden for those categories to appear.
 - **Game Assets:** FCT contains no proprietary game assets: it is Lua text files only.
 
@@ -70,11 +72,11 @@ FCT works only on your computer. It shows numbers and saves your display setting
 
 **What it saves.** Only your display settings, in FCT's settings folder (`scripts/config/fct/`): `settings.lua`, and if you turn on per-character profiles, one `profiles/<server>_<character>.lua` for each character. Nothing else is written: no chat, no combat history, no statistics.
 
-**What it sends.** Nothing. FCT has no telemetry and does not check for updates itself (Hailstone's Add-ons screen does that). It asks for only the five permissions above. It does not ask for `net` or `web`, so Hailstone doesn't let it reach the network or the browser. It also doesn't ask for `chat`, `target`, `move`, `actions` or `packets`, and it can't read your clipboard.
+**What it sends.** Nothing. FCT has no telemetry and does not check for updates itself (Hailstone's Add-ons screen does that). It asks for only the six permissions above. It does not ask for `net` or `web`, so Hailstone doesn't let it reach the network or the browser. It also doesn't ask for `chat`, `target`, `move`, or `actions`, and it can't read your clipboard. `packets` is used strictly read-only (`send_packet` is forbidden by `tools/privacy_audit.sh`).
 
-**What it prints.** FCT's messages start with `[FCT]` and appear only in your own chat window. Hailstone copies every chat line into its own log, `logs/hailstone.log`, so FCT's lines are there too. They never contain file paths: a path is cut down to start at `scripts`, and a home folder shows as `~`, so your system account name never appears. `/fct debug` prints a line for each combat line FCT understood, with the mob and player names in it. It is off by default and isn't saved, so it is off again the next time FCT starts.
+**What it prints.** FCT's messages start with `[FCT]` and appear only in your own chat window. On clients before `0.7.6-beta`, Hailstone copies every chat line into `logs/hailstone.log`, so FCT's lines are there too; `0.7.6-beta+` stopped writing chat to `hailstone.log`. In either case, FCT's messages never contain file paths: a path is cut down to start at `scripts`, and a home folder shows as `~`, so your system account name never appears. `/fct debug` prints a line for each combat line FCT understood, with the mob and player names in it. It is off by default and isn't saved, so it is off again the next time FCT starts.
 
-**Installed by hand.** Hailstone holds FCT to these permissions only when it is installed from its link. A copy you put in by hand (the release zip, or the `fct-dev` test copy from `tools/install_dev.py`) runs with every permission, as any hand-installed script does. The code is the same either way. Every release must pass `tools/privacy_audit.sh`, which fails if the add-on uses anything outside those five permissions: game commands, the network, the browser, the clipboard, or files other than its settings. For Hailstone's own guarantee, install from the link.
+**Installed by hand.** Hailstone holds FCT to these permissions only when it is installed from its link. A copy you put in by hand (the release zip, or the `fct-dev` test copy from `tools/install_dev.py`) runs with every permission, as any hand-installed script does. The code is the same either way. Every release must pass `tools/privacy_audit.sh`, which fails if the add-on uses anything outside those six permissions: game commands, the network, the browser, the clipboard, or files other than its settings. For Hailstone's own guarantee, install from the link.
 
 ## Development & Offline Tests
 

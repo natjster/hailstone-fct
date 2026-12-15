@@ -54,8 +54,8 @@ end
 
 function M.format_event(ev, style_cfg, hit_count)
     local fmt_mode = (style_cfg and style_cfg.number_format) or constants.NUMBER_FORMATS.COMMA
-    local crit_tag = (style_cfg and style_cfg.crit_tag) or "!"
     local show_spell = style_cfg and style_cfg.show_spell_tag
+    local show_ds = style_cfg and style_cfg.show_ds_tag
 
     local text
     if ev.category == constants.CATEGORIES.AVOID or ev.category == constants.CATEGORIES.RESIST then
@@ -70,22 +70,18 @@ function M.format_event(ev, style_cfg, hit_count)
             text = "ABSORB"
         end
     else
-        local num_str = M.format_number(ev.amount or 0, fmt_mode)
-        if ev.category == constants.CATEGORIES.HEAL or ev.category == constants.CATEGORIES.HOT then
-            text = "+" .. num_str
-        else
-            text = num_str
-        end
-        if ev.is_crit or ev.is_crippling then
-            text = text .. crit_tag
-        end
+        text = M.format_number(ev.amount or 0, fmt_mode)
     end
 
     if (hit_count or 1) > 1 then
         text = text .. string.format(" (x%d)", hit_count)
     end
 
-    if show_spell and ev.spell_name and ev.spell_name ~= "" then
+    if constants.is_ds_subkind(ev.subkind) and (ev.amount or 0) > 0 then
+        if show_ds then
+            text = text .. " [Damage Shield]"
+        end
+    elseif show_spell and ev.spell_name and ev.spell_name ~= "" then
         text = text .. " [" .. ev.spell_name .. "]"
     end
 

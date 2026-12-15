@@ -31,6 +31,10 @@ function M.test_paths_start_at_scripts(T)
           "scripts/fct/init.lua:1: z" },
         { "error in /Users/" .. ACCOUNT .. "/Library/Application Support/Hailstone/scripts/fct/a.lua",
           "error in scripts/fct/a.lua" },
+        { "C:\\Users\\" .. ACCOUNT .. "\\Games\\hailstone\\scripts\\lua\\fct\\ui\\overlay.lua:12: boom",
+          "scripts\\lua\\fct\\ui\\overlay.lua:12: boom" },
+        { "/home/" .. ACCOUNT .. "/Games/hailstone/scripts/lua/fct-dev/init.lua:1: z",
+          "scripts/lua/fct-dev/init.lua:1: z" },
     }
     for _, c in ipairs(cases) do
         T.assert_eq(redact.paths(c[1]), c[2], c[1])

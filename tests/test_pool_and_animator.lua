@@ -71,7 +71,61 @@ function M.test_formatter_modes(T)
         amount = 1450,
         is_crit = true,
     }, { number_format = "comma", crit_tag = "!" }, 2)
-    T.assert_eq(heal_txt, "+1,450! (x2)", "heal crit + count format")
+    T.assert_eq(heal_txt, "1,450 (x2)", "heal crit + count format without + or !")
+
+    T.assert_eq(formatter.format_event({
+        direction = constants.DIRECTIONS.INCOMING,
+        category = constants.CATEGORIES.MELEE,
+        amount = 512,
+    }, { number_format = "comma" }, 1), "512", "incoming damage has no -")
+
+    T.assert_eq(formatter.format_event({
+        direction = constants.DIRECTIONS.OUTGOING,
+        category = constants.CATEGORIES.MELEE,
+        amount = 2500,
+        is_crit = true,
+    }, { number_format = "comma" }, 1), "2,500", "outgoing crit has no !")
+
+    T.assert_eq(formatter.format_event({
+        direction = constants.DIRECTIONS.INCOMING,
+        category = constants.CATEGORIES.HOT,
+        amount = 425,
+    }, { number_format = "comma" }, 1), "425", "HoT has no +")
+
+    local ds_ev = {
+        direction = constants.DIRECTIONS.OUTGOING,
+        category = constants.CATEGORIES.SPELL,
+        subkind = constants.SUBKINDS.DAMAGE_SHIELD,
+        amount = 52,
+    }
+    T.assert_eq(formatter.format_event(ds_ev, { number_format = "comma", show_ds_tag = true }, 1), "52 [Damage Shield]", "DS tag shown")
+    T.assert_eq(formatter.format_event(ds_ev, { number_format = "comma", show_ds_tag = false }, 1), "52", "DS tag hidden")
+    T.assert_eq(formatter.format_event({
+        direction = constants.DIRECTIONS.OUTGOING,
+        category = constants.CATEGORIES.SPELL,
+        subkind = constants.SUBKINDS.DAMAGE_SHIELD,
+        amount = 32,
+    }, { number_format = "comma", show_ds_tag = true }, 2), "32 (x2) [Damage Shield]", "merged DS count + tag")
+
+    local inc_ds = {
+        direction = constants.DIRECTIONS.INCOMING,
+        category = constants.CATEGORIES.ENV,
+        subkind = constants.SUBKINDS.TORMENTED,
+        amount = 45,
+    }
+    T.assert_eq(formatter.format_event(inc_ds, { number_format = "comma", show_ds_tag = true }, 1),
+        "45 [Damage Shield]", "incoming DS with HP-drop amount")
+    T.assert_eq(formatter.format_event(inc_ds, { number_format = "comma", show_ds_tag = false }, 1),
+        "45", "incoming DS without tag")
+    inc_ds.amount = 0
+    T.assert_eq(formatter.format_event(inc_ds, { number_format = "comma", show_ds_tag = true }, 1),
+        "TORMENTED", "word fallback has no [Damage Shield] tag")
+    T.assert_eq(formatter.format_event({
+        direction = constants.DIRECTIONS.INCOMING,
+        category = constants.CATEGORIES.ENV,
+        subkind = constants.SUBKINDS.FALL,
+        amount = 320,
+    }, { number_format = "comma", show_ds_tag = true }, 1), "320", "non-DS env amount has no [Damage Shield] tag")
 end
 
 function M.test_full_pool_of_crits_is_not_thinned_by_ticks(T)

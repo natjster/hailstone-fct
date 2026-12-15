@@ -138,6 +138,7 @@ M.MELEE_REACH = 75
 -- surely the one hit, enough to outweigh your target; with others it only narrows the choice.
 M.HP_DROP_ALONE = 150
 M.HP_DROP_SHARED = 40
+M.AGGRO_BONUS = 25
 
 -- A swing of your own, hit or miss, lands on your target: melee cannot pick another. Rampages hit
 -- whoever stands near, so they are left to the scoring.
@@ -186,11 +187,16 @@ function Resolver:resolve_target(target_name, ev, ctx)
     local player = ctx.player
     local self_id = (player and player.spawn_id) or 0
     local idx = ctx.index or M.build_index(ctx.spawns)
+    local visible = ctx.visible or {}
+    local target_id = (player and player.target_id) or 0
+    if target_id == 0 and ctx.plate_target_id and ctx.plate_target_id ~= 0 then
+        target_id = ctx.plate_target_id
+    end
     local list, norm = lookup(idx, target_name)
 
     if norm == "" then
-        if ev.direction == constants.DIRECTIONS.OUTGOING and player and player.target_id and player.target_id ~= 0 then
-            return player.target_id
+        if ev.direction == constants.DIRECTIONS.OUTGOING and target_id ~= 0 then
+            return target_id
         end
         return 0
     end
@@ -203,12 +209,17 @@ function Resolver:resolve_target(target_name, ev, ctx)
         return 0
     end
 
+    local function is_corpse(sp)
+        if sp.corpse then return true end
+        local vis = visible[sp.id]
+        return type(vis) == "table" and vis.corpse == true
+    end
+
     local now_ms = ev.timestamp_ms or ctx.now_ms or 0
-    local target_id = (player and player.target_id) or 0
 
     if target_id ~= 0 and is_own_swing(ev) then
         for _, sp in ipairs(list) do
-            if sp.id == target_id and not sp.corpse then
+            if sp.id == target_id and not is_corpse(sp) then
                 self:mark_combatant(target_id, now_ms)
                 return target_id
             end
@@ -216,7 +227,6 @@ function Resolver:resolve_target(target_name, ev, ctx)
     end
 
     local xtargets = ctx.xtargets or {}
-    local visible = ctx.visible or {}
     local hp_dropped = takes_hp(ev) and ctx.hp_dropped or nil
     -- The player's position: hailstone.player() may not carry one; the player's own spawn does.
     local me_pos = (player and player.x and player) or idx.by_id[self_id]
@@ -229,7 +239,7 @@ function Resolver:resolve_target(target_name, ev, ctx)
     local rule_out_far = false
     if swing_from then
         for _, sp in ipairs(list) do
-            local d2 = not sp.corpse and flat_dist_sq(swing_from, sp)
+            local d2 = not is_corpse(sp) and flat_dist_sq(swing_from, sp)
             if d2 and d2 <= reach_sq then
                 rule_out_far = true
                 break
@@ -241,9 +251,11 @@ function Resolver:resolve_target(target_name, ev, ctx)
     local n_dropped = 0
     for _, sp in ipairs(list) do
         local fd2 = rule_out_far and flat_dist_sq(swing_from, sp)
-        if not sp.corpse and not (fd2 and fd2 > reach_sq) then
+        if not is_corpse(sp) and not (fd2 and fd2 > reach_sq) then
+            local vis = visible[sp.id]
+            local vis_tbl = (type(vis) == "table") and vis or nil
             local score = 0
-            if sp.id == target_id then
+            if sp.id == target_id or (vis_tbl and vis_tbl.is_target == true) then
                 score = score + 100
             end
             if xtargets[sp.id] then
@@ -253,8 +265,11 @@ function Resolver:resolve_target(target_name, ev, ctx)
             if recent_ts and (now_ms - recent_ts) <= 8000 then
                 score = score + 40
             end
-            if visible[sp.id] then
+            if vis then
                 score = score + 20
+            end
+            if vis_tbl and type(vis_tbl.aggro_percent) == "number" and vis_tbl.aggro_percent > 0 then
+                score = score + M.AGGRO_BONUS
             end
             local sd2 = is_melee and dist_sq(swing_from, sp)
             if sd2 and sd2 <= (35 * 35) then

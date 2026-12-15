@@ -776,6 +776,7 @@ function Parser:parse_line(line, now_ms, on_upgrade)
             return {
                 direction = constants.DIRECTIONS.INCOMING,
                 category = constants.CATEGORIES.SPELL,
+                subkind = constants.SUBKINDS.DAMAGE_SHIELD,
                 amount = parse_number(i_amt),
                 target_name = "You",
                 timestamp_ms = now_ms,
@@ -787,6 +788,7 @@ function Parser:parse_line(line, now_ms, on_upgrade)
             return {
                 direction = constants.DIRECTIONS.OUTGOING,
                 category = constants.CATEGORIES.SPELL,
+                subkind = constants.SUBKINDS.DAMAGE_SHIELD,
                 amount = parse_number(nm_amt),
                 target_name = nm_target,
                 timestamp_ms = now_ms,

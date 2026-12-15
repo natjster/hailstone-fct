@@ -4,9 +4,10 @@
 -- Layout, inside FCT's own folder (see _base_dir):
 --   <fct>/settings.lua                   the global profile, and the profile_mode switch
 --   <fct>/profiles/<server>_<char>.lua   one character's profile (when profile_mode = "character")
--- A store-installed add-on's mq.configDir is already its own folder (scripts/config/fct/). A script
--- copied in by hand runs with the shared scripts/config/, so FCT adds "fct/" itself; both end up in
--- the same place. Version 1.0.0 wrote <mq.configDir>/settings.lua and profiles/ directly, where
+-- A store-installed add-on's mq.configDir is already its own folder (scripts/config/fct/), and from
+-- client 0.7.5-beta so is a hand-run script's (scripts/config/<script>/, such as fct-dev/). Before
+-- that, a script copied in by hand ran with the shared scripts/config/, so FCT adds "fct/" itself
+-- when the folder is not one of its own. Version 1.0.0 wrote <mq.configDir>/settings.lua and profiles/ directly, where
 -- another script's settings.lua could overwrite it; those files are read once and saved at the new
 -- place (the old ones are left alone).
 
@@ -69,11 +70,13 @@ function Storage:_config_dir()
     return nil
 end
 
--- FCT's own folder: mq.configDir when it already is one (store install), else <mq.configDir>/fct.
+-- FCT's own folder: mq.configDir when it already is one (a store install's fct/, or the test copy's
+-- fct-dev/ on client 0.7.5-beta and newer), else <mq.configDir>/fct.
 function Storage:_base_dir()
     local dir = self:_config_dir()
     if not dir then return nil end
-    if dir == "fct" or dir:match("[/\\]fct$") then
+    local last = (dir:match("([^/\\]+)$") or ""):lower()
+    if last == "fct" or last == "fct-dev" then
         return dir
     end
     return dir .. "/fct"

@@ -35,7 +35,7 @@ local MODULES = { "mq", "hailstone", "adapters.runtime" }
 -- opts.plates: the client offers hailstone.nameplates (3D positions through w.plate_frame).
 local function with_fct(fn, opts)
     opts = opts or {}
-    local w = { now = 10000, t = 0, logs = {}, files = {}, texts = {}, pos = {} }
+    local w = { now = 10000, t = 0, logs = {}, files = {}, texts = {}, pos = {}, crit_font = {} }
     w.player = { name = SELF, spawn_id = 1, target_id = 101, pet_id = 50, in_zone = true, zone_id = 7 }
 
     local fake_mq = {
@@ -58,6 +58,7 @@ local function with_fct(fn, opts)
         spawn = function(id) for _, s in ipairs(ZONE) do if s.id == id then return s end end end,
         xtarget = function() return nil end,
         server = function() return "Test Server" end,
+        option = function(opt) w.options = w.options or {}; w.options[opt.name] = opt end,
     }
     if opts.plates then
         fake_hs.nameplates = {
@@ -66,11 +67,19 @@ local function with_fct(fn, opts)
         }
     end
     local noop = function() end
+    local in_crit_font = false
     local fake_ui = setmetatable({
         GetTime  = function() return w.t end,
         GetIO    = function() return { width = 1920, height = 1080 } end,
+        PushChatFont = function() in_crit_font = true end,
+        PushFont = function() in_crit_font = false end,
+        PopFont  = function() in_crit_font = false end,
         -- The outline is drawn first, the number itself last: keep the last place per text.
-        DrawText = function(x, y, _, _, _, _, text) w.texts[text] = true; w.pos[text] = { x = x, y = y } end,
+        DrawText = function(x, y, _, _, _, _, text)
+            w.texts[text] = true
+            w.pos[text] = { x = x, y = y }
+            w.crit_font[text] = in_crit_font
+        end,
     }, { __index = function() return noop end })
     local fake_imgui = setmetatable({
         Begin = function(_, open)
@@ -108,6 +117,7 @@ local function with_fct(fn, opts)
         function w.screen()
             w.texts = {}
             w.pos = {}
+            w.crit_font = {}
             w.t = w.t + 0.016
             w.frame()
             local out = {}
@@ -135,8 +145,10 @@ function M.test_crit_after_its_hit_shows_as_a_crit(T)
     with_fct(function(w)
         w.say("You crush a goblin warrior for 1,800 points of damage.")
         T.assert_eq(w.screen(), "1,800", "the hit")
+        T.assert_eq(w.crit_font["1,800"], false, "regular font before crit")
         w.say("You land a Crippling Blow! (1,800)", 20)
-        T.assert_eq(w.screen(), "1,800!", "the same number, now a crit, and only once")
+        T.assert_eq(w.screen(), "1,800", "the same number, now a crit, and only once")
+        T.assert_eq(w.crit_font["1,800"], true, "crit font after upgrade")
         no_errors_logged(T, w)
     end)
 end
@@ -147,7 +159,9 @@ function M.test_crit_after_a_merged_pet_hit(T)
         w.say("Testpet slashes a goblin warrior for 150 points of damage.")
         T.assert_eq(w.screen(), "250 (x2)", "pet hits merge")
         w.say("Testpet scores a critical hit! (150)", 20)
-        T.assert_eq(w.screen(), "100 | 150!", "the crit hit leaves the total and shows on its own")
+        T.assert_eq(w.screen(), "100 | 150", "the crit hit leaves the total and shows on its own")
+        T.assert_eq(w.crit_font["100"], false, "regular hit uses regular font")
+        T.assert_eq(w.crit_font["150"], true, "crit hit uses crit font")
         no_errors_logged(T, w)
     end)
 end
@@ -156,7 +170,8 @@ function M.test_crit_first_still_one_number(T)
     with_fct(function(w)
         w.say("You deliver a critical blast! (3,190) (Flame Lick)")
         w.say(SELF .. " hit a goblin warrior for 3,190 points of non-melee damage. (Flame Lick)", 10)
-        T.assert_eq(w.screen(), "3,190!")
+        T.assert_eq(w.screen(), "3,190")
+        T.assert_eq(w.crit_font["3,190"], true, "crit uses crit font")
         no_errors_logged(T, w)
     end)
 end
@@ -201,8 +216,8 @@ function M.test_3d_heal_on_you_over_your_character(T)
     with_fct(function(w)
         w.plate_frame({ ME_PLATE })
         w.say("Otherguy has healed you for 1,200 points of damage.")
-        T.assert_eq(w.screen(), "+1,200")
-        local x, y = drawn_at(T, w, "+1,200")
+        T.assert_eq(w.screen(), "1,200")
+        local x, y = drawn_at(T, w, "1,200")
         T.assert_true(near(x, y, ME_PLATE.x, ME_PLATE.y - LIFT), string.format("got %.0f,%.0f", x, y))
     end, { plates = true })
 end
@@ -261,6 +276,94 @@ function M.test_hybrid_keeps_hits_on_you_in_the_hud_column(T)
         w.command("mode sideways")
         T.assert_true(w.logs[#w.logs]:find("use /fct mode", 1, true) ~= nil, "an unknown mode says what works")
     end, { plates = true })
+end
+
+function M.test_hailstone_option_accepts_integer_toggle(T)
+    with_fct(function(w)
+        local opt = w.options and w.options.enabled
+        T.assert_true(opt ~= nil, "enabled option registered")
+        T.assert_eq(opt.section, "General", "option grouped under General")
+        T.assert_eq(opt.get(), true, "starts enabled")
+
+        w.say("You crush a goblin warrior for 500 points of damage.")
+        T.assert_eq(w.screen(), "500")
+
+        opt.set(0)
+        T.assert_eq(opt.get(), false, "0 disables FCT")
+        T.assert_eq(w.screen(), "", "disabling clears active floating text")
+
+        opt.set(1)
+        T.assert_eq(opt.get(), true, "1 re-enables FCT")
+        w.say("You crush a goblin warrior for 600 points of damage.")
+        T.assert_eq(w.screen(), "600", "draws again after re-enabling")
+
+        opt.set(false)
+        T.assert_eq(opt.get(), false, "boolean false still works")
+        opt.set(true)
+        T.assert_eq(opt.get(), true, "boolean true still works")
+    end)
+end
+
+function M.test_server_name_falls_back_to_world(T)
+    local runtime = require("adapters.runtime")
+    local saved = runtime.hs
+    runtime.hs = { server = function() return { world = "Project Triune" } end }
+    T.assert_eq(runtime.get_server_name(), "Project Triune", "falls back to world when name is absent")
+    runtime.hs = { server = function() return { name = "Saved", world = "Project Triune" } end }
+    T.assert_eq(runtime.get_server_name(), "Saved", "prefers saved server name")
+    runtime.hs = saved
+end
+
+function M.test_hailstone_options_general_controls(T)
+    with_fct(function(w)
+        local expected = { "enabled", "anchor_mode", "draw_above_ui", "base_font_size", "show_spell_tag", "show_ds_tag" }
+        for _, name in ipairs(expected) do
+            T.assert_true(w.options and w.options[name] ~= nil, "option registered: " .. name)
+            T.assert_eq(w.options[name].section, "General", "section General: " .. name)
+        end
+
+        local am = w.options.anchor_mode
+        T.assert_eq(am.get(), 0, "starts in world mode (0)")
+        am.set(1)
+        T.assert_eq(am.get(), 1, "switches to hybrid (1)")
+        am.set(2)
+        T.assert_eq(am.get(), 2, "switches to screen (2)")
+        am.set(99)
+        T.assert_eq(am.get(), 2, "out-of-range anchor mode ignored")
+
+        local above = w.options.draw_above_ui
+        T.assert_eq(above.get(), false)
+        above.set(1)
+        T.assert_eq(above.get(), true)
+        above.set(0)
+        T.assert_eq(above.get(), false)
+
+        local fs = w.options.base_font_size
+        fs.set(5)
+        T.assert_eq(fs.get(), 12, "clamped to min 12")
+        fs.set(99)
+        T.assert_eq(fs.get(), 48, "clamped to max 48")
+        fs.set(28)
+        T.assert_eq(fs.get(), 28, "valid font size applied")
+
+        local tag = w.options.show_spell_tag
+        T.assert_eq(tag.get(), false)
+        tag.set(1)
+        T.assert_eq(tag.get(), true)
+        w.say(SELF .. " hit a goblin warrior for 300 points of non-melee damage. (Flame Lick)")
+        T.assert_eq(w.screen(), "300 [Flame Lick]", "spell tag shown when enabled via option")
+
+        local dstag = w.options.show_ds_tag
+        T.assert_eq(dstag.get(), true, "DS tag starts enabled")
+        w.command("clear")
+        w.say("a goblin warrior was hit by non-melee for 52 points of damage.", 500)
+        T.assert_eq(w.screen(), "52 [Damage Shield]", "DS tag shown when enabled")
+        w.command("clear")
+        dstag.set(0)
+        T.assert_eq(dstag.get(), false)
+        w.say("a goblin warrior was hit by non-melee for 53 points of damage.", 500)
+        T.assert_eq(w.screen(), "53", "DS tag hidden when disabled")
+    end)
 end
 
 return M

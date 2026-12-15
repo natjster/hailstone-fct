@@ -20,7 +20,7 @@ local function fake_world(opts)
     opts = opts or {}
     -- w.hp[id]: a spawn's HP percent as hailstone.spawn(id) reports it (100 by default);
     -- w.hp_reads counts those reads.
-    local w = { registered = {}, queue = {}, emitted = {}, upgraded = {}, now = 1000, spawn_reads = 0,
+    local w = { registered = {}, packet_hooks = {}, queue = {}, emitted = {}, upgraded = {}, now = 1000, spawn_reads = 0,
                 hp = {}, hp_reads = 0 }
     local player = { name = SELF, spawn_id = 1, target_id = 0, pet_id = 0 }
     for k, v in pairs(opts.player or {}) do player[k] = v end
@@ -45,7 +45,11 @@ local function fake_world(opts)
                 end
             end,
         },
-        hs = nil,
+        hs = opts.on_packet and {
+            on_packet = function(stream, dir, op, fn)
+                w.packet_hooks[#w.packet_hooks + 1] = { stream = stream, dir = dir, op = op, fn = fn }
+            end,
+        } or nil,
         log = function() end,
         get_time_ms = function() return w.now end,
         get_player = function() return w.player end,
@@ -79,6 +83,14 @@ local function fake_world(opts)
         w.now = w.now + (step_ms or 500)
         w.adapter:poll()
         return w.emitted
+    end
+    function w.packet_damage(target, source, dtype, damage, spell_id)
+        local payload = string.pack("<HHBI4i4fffBI4", target, source, dtype, spell_id or 0, damage, 0, 0, 0, 0, 0)
+        for _, h in ipairs(w.packet_hooks) do
+            if h.stream == "zone" and h.dir == "in" and (h.op == 0 or h.op == events_mod.OP_DAMAGE) then
+                assert(h.fn(events_mod.OP_DAMAGE, payload) == nil, "packet hook must be read-only")
+            end
+        end
     end
     return w
 end
@@ -308,6 +320,177 @@ function M.test_other_players_runes_stay_off_screen(T)
     local mine = w.feed(SELF .. " has shielded himself from 120 points of damage. (Silver Skin)")
     T.assert_eq(#mine, 1, "your own rune shows")
     T.assert_eq(mine[1].category, constants.CATEGORIES.ABSORB)
+end
+
+function M.test_hp_watch_uses_nameplate_hp_before_get_spawn(T)
+    local w = fake_world({
+        spawns = ZONE,
+        player = { target_id = 102 },
+        xtargets = { [1] = { spawn_id = 101 }, [2] = { spawn_id = 102 } },
+    })
+    local plate_state = {
+        [101] = { hp = 100, corpse = false },
+        [102] = { hp = 100, corpse = false },
+    }
+    w.anchors.get_plate_state = function(_, id)
+        local s = plate_state[id]
+        if not s then return nil end
+        return s.hp, false, nil, s.corpse
+    end
+    w.anchors.plate_target_id = function() return 0 end
+
+    local tick = "A goblin warrior has taken 50 damage from your Flame Lick."
+    w.feed("You crush a goblin warrior for 379 points of damage.", 40)
+    w.feed(tick, 100) -- first look at their HP from nameplate state
+    T.assert_eq(w.hp_reads, 0, "first poll reads HP from nameplate state, not get_spawn")
+
+    plate_state[101].hp = 92
+    local out = w.feed(tick, 100)
+    T.assert_eq(out[1].target_id, 101, "nameplate HP drop disambiguates the mob hit")
+    T.assert_eq(w.hp_reads, 0, "still zero get_spawn calls while both mobs have nameplates")
+
+    -- Off-screen mob (no nameplate) falls back to get_spawn, while corpse nameplate skips get_spawn.
+    plate_state[101] = nil
+    plate_state[102].corpse = true
+    w.hp[101] = 85
+    local out2 = w.feed(tick, 100)
+    T.assert_eq(out2[1].target_id, 101, "off-screen mob falls back to get_spawn")
+    T.assert_eq(w.hp_reads, 1, "only the off-screen mob polled via get_spawn")
+end
+
+function M.test_env_ds_uses_player_hp_drop(T)
+    local w = fake_world({ player = { cur_hp = 1000, max_hp = 1000 } })
+
+    -- Baseline poll records cur_hp = 1000.
+    w.adapter:poll()
+
+    -- 1. Single DS hit: 1000 -> 955 => 45.
+    w.player.cur_hp = 955
+    local out1 = w.feed("YOU are tormented!", 100)
+    T.assert_eq(#out1, 1)
+    T.assert_eq(out1[1].category, constants.CATEGORIES.ENV)
+    T.assert_eq(out1[1].subkind, constants.SUBKINDS.TORMENTED)
+    T.assert_eq(out1[1].amount, 45, "DS amount derived from cur_hp drop")
+
+    -- 2. Simultaneous melee hit (78) + DS (45): 955 -> 832 (total drop 123).
+    w.player.cur_hp = 832
+    w.emitted = {}
+    w.queue = {
+        "A Dark Master hits YOU for 78 points of damage.",
+        "YOU are tormented!",
+    }
+    w.now = w.now + 100
+    w.adapter:poll()
+    T.assert_eq(#w.emitted, 2)
+    T.assert_eq(w.emitted[1].amount, 78, "melee hit")
+    T.assert_eq(w.emitted[2].amount, 45, "DS = 123 - 78")
+
+    -- 3. Two DS hits in one tick: 832 -> 742 (90 total => 45 each).
+    w.player.cur_hp = 742
+    w.emitted = {}
+    w.queue = { "YOU are tormented!", "YOU are tormented!" }
+    w.now = w.now + 100
+    w.adapter:poll()
+    T.assert_eq(#w.emitted, 2)
+    T.assert_eq(w.emitted[1].amount, 45)
+    T.assert_eq(w.emitted[2].amount, 45)
+
+    -- 4. Uncapped heal (+100) + DS (-45): 742 -> 797 (< max_hp 1000).
+    w.player.cur_hp = 797
+    w.emitted = {}
+    w.queue = {
+        "You have been healed for 100 points of damage.",
+        "YOU are tormented!",
+    }
+    w.now = w.now + 100
+    w.adapter:poll()
+    T.assert_eq(#w.emitted, 2)
+    T.assert_eq(w.emitted[2].amount, 45, "DS = (742 - 797) + 100")
+
+    -- 5. Rune absorbs DS (no HP drop) -> falls back to 0 (word TORMENTED).
+    local out5 = w.feed("YOU are tormented!", 100)
+    T.assert_eq(out5[1].amount, 0, "no HP drop falls back to word")
+
+    -- 6. Heal capped at max_hp -> falls back to 0 rather than guessing.
+    w.player.cur_hp = 1000
+    w.emitted = {}
+    w.queue = {
+        "You have been healed for 500 points of damage.",
+        "YOU are tormented!",
+    }
+    w.now = w.now + 100
+    w.adapter:poll()
+    T.assert_eq(w.emitted[2].amount, 0, "capped heal falls back to word")
+
+    -- 7. max_hp change -> falls back to 0.
+    w.player.max_hp = 1200
+    w.player.cur_hp = 900
+    local out7 = w.feed("YOU are tormented!", 100)
+    T.assert_eq(out7[1].amount, 0, "max_hp change falls back to word")
+
+    -- 8. reset() clears previous HP so first poll in new zone has no false drop.
+    w.adapter:reset()
+    w.player.cur_hp = 500
+    local out8 = w.feed("YOU are tormented!", 100)
+    T.assert_eq(out8[1].amount, 0, "reset clears HP baseline")
+end
+
+function M.test_op_damage_packet_gives_exact_ds_amount(T)
+    local w = fake_world({ on_packet = true, player = { cur_hp = 1000, max_hp = 1000 } })
+    T.assert_eq(#w.packet_hooks, 1, "OP_Damage hook registered")
+
+    -- 1. Single torment DS (0xf7, damage=88, source=101) with NO cur_hp change.
+    w.packet_damage(1, 101, 0xf7, 88)
+    local out1 = w.feed("YOU are tormented!", 100)
+    T.assert_eq(#out1, 1)
+    T.assert_eq(out1[1].amount, 88, "exact packet DS amount")
+    T.assert_eq(out1[1].source_id, 101, "source_id from packet")
+
+    -- 2. Two DS hits in one tick: 88 then 44 matched FIFO.
+    w.packet_damage(1, 101, 0xf7, 88)
+    w.packet_damage(1, 102, 0xf7, 44)
+    w.emitted = {}
+    w.queue = { "YOU are tormented!", "YOU are tormented!" }
+    w.now = w.now + 100
+    w.adapter:poll()
+    T.assert_eq(#w.emitted, 2)
+    T.assert_eq(w.emitted[1].amount, 88)
+    T.assert_eq(w.emitted[2].amount, 44)
+
+    -- 3. Capped heal (+500 at max_hp) + melee (78) + burned DS (0xf8, 52) => exact 52.
+    w.packet_damage(1, 101, 0xf8, 52)
+    w.emitted = {}
+    w.queue = {
+        "You have been healed for 500 points of damage.",
+        "A Dark Master hits YOU for 78 points of damage.",
+        "YOU are burned!",
+    }
+    w.now = w.now + 100
+    w.adapter:poll()
+    T.assert_eq(#w.emitted, 3)
+    T.assert_eq(w.emitted[3].amount, 52, "exact packet DS immune to capped heal")
+
+    -- 4. Falling (0xfc, 310).
+    w.packet_damage(1, 0, 0xfc, 310)
+    local out4 = w.feed("You were injured by falling.", 100)
+    T.assert_eq(out4[1].amount, 310, "exact falling damage")
+
+    -- 5. Packet targeting another spawn (103) or truncated packet ignored.
+    w.packet_damage(103, 101, 0xf7, 999)
+    w.packet_hooks[1].fn(events_mod.OP_DAMAGE, "short")
+    local out5 = w.feed("YOU are tormented!", 100)
+    T.assert_eq(out5[1].amount, 0, "other-spawn and truncated packets ignored")
+
+    -- 6. Stale packet (> 500 ms) pruned, and reset() clears queued packets.
+    w.packet_damage(1, 101, 0xf7, 77)
+    w.now = w.now + 600
+    local out6 = w.feed("YOU are tormented!", 0)
+    T.assert_eq(out6[1].amount, 0, "stale packet pruned")
+
+    w.packet_damage(1, 101, 0xf7, 66)
+    w.adapter:reset()
+    local out7 = w.feed("YOU are tormented!", 50)
+    T.assert_eq(out7[1].amount, 0, "reset clears queued packets")
 end
 
 return M

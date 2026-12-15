@@ -64,14 +64,8 @@ for _, suite_name in ipairs(suites) do
             end
         end
     else
-        -- During Phase 1, Phase 2 test files do not exist yet; skip missing suites gracefully
-        -- only if the module file is not found.
-        if tostring(mod):find("module '" .. suite_name .. "' not found", 1, true) then
-            -- skip not-yet-implemented phase suite
-        else
-            total_failed = total_failed + 1
-            print("FAIL loading " .. suite_name .. ": " .. tostring(mod))
-        end
+        total_failed = total_failed + 1
+        print("FAIL loading " .. suite_name .. ": " .. tostring(mod))
     end
 end
 

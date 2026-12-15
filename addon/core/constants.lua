@@ -3,7 +3,7 @@
 
 local M = {}
 
-M.VERSION = "1.2.1"
+M.VERSION = "1.3.0"
 M.SCHEMA_VERSION = 1
 
 -- Maximum pre-allocated pool slots. Never exceeded at runtime.
@@ -44,6 +44,7 @@ M.SUBKINDS = {
     RESIST       = "resist",
     RAMPAGE      = "rampage",
     WILD_RAMPAGE = "wild_rampage",
+    DAMAGE_SHIELD = "damage_shield",
     -- Environmental and damage-shield damage on you: the client prints no amount for these.
     FALL         = "fall",
     DROWN        = "drown",
@@ -56,6 +57,19 @@ M.SUBKINDS = {
     FREEZING     = "freezing",
     TRAP         = "trap",
 }
+
+local DS_SUBKINDS = {
+    [M.SUBKINDS.DAMAGE_SHIELD] = true,
+    [M.SUBKINDS.BURNED]        = true,
+    [M.SUBKINDS.THORNS]        = true,
+    [M.SUBKINDS.TORMENTED]     = true,
+    [M.SUBKINDS.CHILLED]       = true,
+    [M.SUBKINDS.FREEZING]      = true,
+}
+
+function M.is_ds_subkind(subkind)
+    return subkind ~= nil and DS_SUBKINDS[subkind] == true
+end
 
 -- Priority weights for pool eviction when active count hits max_active.
 -- Higher priority survives over lower priority.

@@ -49,6 +49,7 @@ function Aggregator:try_merge(pool, ev, anchor_key, cfg, formatter)
     local now_ms = ev.timestamp_ms or 0
     local is_crit = (ev.is_crit or ev.is_crippling) and "1" or "0"
     local group_key = anchor_key .. "|" .. ev.direction .. "|" .. ev.category .. "|" .. is_crit
+        .. (constants.is_ds_subkind(ev.subkind) and "|ds" or "")
 
     -- Only into a number in the first half of its life. A merge no longer rewinds the number
     -- (that made it jump back to where it started), so a later hit starts a new one instead.
@@ -72,6 +73,7 @@ function Aggregator:try_merge(pool, ev, anchor_key, cfg, formatter)
     match.last_merge_ms = now_ms
     match.text = formatter.format_event({
         category = match.category,
+        subkind = match.subkind,
         amount = match.amount,
         is_crit = match.is_crit,
         is_crippling = match.is_crippling,
@@ -92,6 +94,7 @@ function Aggregator:unmerge(pool, slot, ev, cfg, formatter)
     end
     slot.text = formatter.format_event({
         category = slot.category,
+        subkind = slot.subkind,
         amount = slot.amount,
         is_crit = slot.is_crit,
         is_crippling = slot.is_crippling,

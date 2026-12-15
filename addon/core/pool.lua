@@ -38,6 +38,7 @@ local function make_slot(index)
         is_crippling   = false,
         direction      = "outgoing",
         category       = "melee",
+        subkind        = nil,
         amount         = 0,
         hit_count      = 1,
         created_ms     = 0,
@@ -149,6 +150,7 @@ function Pool:acquire(priority)
     free_slot.priority = prio
     free_slot.age = 0
     free_slot.hit_count = 1
+    free_slot.subkind = nil
     free_slot.dead_hold_left = 0
     return free_slot
 end
